@@ -1,0 +1,91 @@
+//! The portable folder: where everything lives, and the optional settings file.
+
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result, bail};
+use serde::Deserialize;
+
+#[derive(Clone)]
+pub struct Layout {
+    pub root: PathBuf,
+}
+
+#[derive(Deserialize, Clone, Copy)]
+#[serde(default, deny_unknown_fields)]
+pub struct Ports {
+    pub http: u16,
+    pub php: u16,
+    pub mysql: u16,
+}
+
+impl Default for Ports {
+    fn default() -> Self {
+        Ports { http: 8080, php: 9000, mysql: 3306 }
+    }
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default, deny_unknown_fields)]
+struct Settings {
+    ports: Ports,
+}
+
+impl Layout {
+    /// `ZEZ_HOME` if set, otherwise the folder that holds `zez.exe`.
+    pub fn discover() -> Result<Self> {
+        let root = match std::env::var_os("ZEZ_HOME") {
+            Some(home) => PathBuf::from(home),
+            None => std::env::current_exe()?.parent().context("zez has no parent folder")?.to_path_buf(),
+        };
+        let root = std::path::absolute(root)?;
+        // These characters would change the meaning of the generated Nginx config.
+        if root.to_string_lossy().contains(['$', '"', ';', '{', '}']) {
+            bail!("The folder path {} contains a character that Nginx cannot handle. Move Zeezou.", root.display());
+        }
+        Ok(Layout { root })
+    }
+
+    pub fn ports(&self) -> Result<Ports> {
+        let path = self.root.join("zeezou.toml");
+        if !path.exists() {
+            return Ok(Ports::default());
+        }
+        let text = std::fs::read_to_string(&path)?;
+        let settings: Settings = toml::from_str(&text).with_context(|| format!("cannot read {}", path.display()))?;
+        Ok(settings.ports)
+    }
+
+    pub fn apps(&self) -> PathBuf {
+        self.root.join("apps")
+    }
+    pub fn config(&self) -> PathBuf {
+        self.root.join("config")
+    }
+    pub fn data(&self) -> PathBuf {
+        self.root.join("data")
+    }
+    pub fn run(&self) -> PathBuf {
+        self.root.join("data").join("zez")
+    }
+    pub fn logs(&self) -> PathBuf {
+        self.root.join("logs")
+    }
+    pub fn packages(&self) -> PathBuf {
+        self.root.join("packages")
+    }
+    pub fn www(&self) -> PathBuf {
+        self.root.join("www")
+    }
+
+    pub fn create_dirs(&self) -> Result<()> {
+        for dir in [self.apps(), self.config(), self.run(), self.logs(), self.www(), self.root.join("temp")] {
+            std::fs::create_dir_all(&dir).with_context(|| format!("cannot create {}", dir.display()))?;
+        }
+        Ok(())
+    }
+}
+
+/// Path with forward slashes, as Nginx, PHP, and MySQL config files expect.
+pub fn slashes(path: &Path) -> String {
+    path.to_string_lossy().replace('\\', "/")
+}

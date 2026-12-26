@@ -1,2 +1,102 @@
-# zeezou
-Dev
+# Zeezou
+
+**Your dev stack, unzipped and ready.**
+
+Zeezou is a free, portable local server manager for Windows, Linux, and macOS. Download PHP, Nginx, MySQL, and other tools, run them from one folder, and switch versions when you need to. No installers and no license keys.
+
+> **Status: early development.** There is no release yet. `install`, `start`, `stop`, and `status` work on Windows when built from source; the other commands below show the intended design. See the [roadmap](ROADMAP.md) for progress.
+
+## Why Zeezou
+
+- **Free, with nothing locked.** No site limits, trials, or paid tier.
+- **Portable.** Everything lives in one folder. Delete the folder and it is gone.
+- **No admin rights by default.** Features that need them are optional.
+- **Verified downloads.** Every package has a known source and a SHA-256 checksum.
+- **Small.** The core is written in Rust.
+- **Native.** No WSL, Docker, or virtual machine.
+
+## Planned usage
+
+Zeezou is the name of the app. `zez` is the command you type.
+
+```sh
+zez install php@8.4 nginx mysql mailpit   # download and verify packages
+zez start                                 # start all services
+zez status                                # see what is running
+zez use php@8.3                           # switch the PHP version
+zez stop                                  # stop all services
+```
+
+Sites will be served at `http://my-site.localhost:8080`, and email sent by PHP will be caught by Mailpit instead of being delivered.
+
+## Build from source (Windows)
+
+You need [Rust](https://rustup.rs) with the MSVC toolchain.
+
+```powershell
+cargo build --release
+```
+
+`zez` keeps everything in the folder that holds `zez.exe`, or in the folder named by `ZEZ_HOME`. That folder needs the manifests from `packages/`. Put your site in `www/<name>/` and it is served at `http://<name>.localhost:8080`.
+
+Then install and start:
+
+```powershell
+.\target\release\zez.exe install php@8.4 nginx mysql
+```
+
+```powershell
+.\target\release\zez.exe start
+```
+
+Run these with `ZEZ_HOME` set to the repository folder, which already holds `packages/`.
+
+To use other ports, add `zeezou.toml` next to `zez.exe`:
+
+```toml
+[ports]
+http = 8080
+php = 9000
+mysql = 3306
+```
+
+A manifest describes one package version:
+
+```toml
+name = "php"
+version = "8.4.29"
+os = "windows"
+arch = "x86_64"
+sha256 = "..."
+urls = ["https://..."]
+```
+
+The MySQL root password is created on the first start and saved in `config/mysql-client.ini`.
+
+## Planned packages
+
+Windows comes first, followed by Linux and macOS.
+
+| Package | Windows | Linux | macOS |
+|---|---|---|---|
+| PHP | v0.1 | v0.4 | v0.6 |
+| Nginx | v0.1 | v0.4 | v0.6 |
+| MySQL | v0.1 | v0.4 | v0.6 |
+| Mailpit | v0.2 | v0.4 | v0.6 |
+| Apache | v0.5 | v0.5 | v0.6 |
+
+More packages are listed in the [roadmap](ROADMAP.md).
+
+## Can I use it in production?
+
+Zeezou is designed and documented for local development. Its defaults favor convenience: services listen only on your own computer, and error messages are shown in full.
+
+A hardened server mode is being considered for after v1.0. Until it exists, use a regular Linux server or containers for public sites.
+
+## Contributing
+
+The project is at an early stage, so ideas and testing on different systems are especially useful. Open an issue to report a problem or suggest a package.
+
+## License
+
+Zeezou is licensed under GPL-3.0. Packages that Zeezou downloads keep their own licenses.

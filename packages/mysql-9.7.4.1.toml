@@ -1,0 +1,9 @@
+name = "mysql"
+version = "9.7.4.1"
+os = "windows"
+arch = "x86_64"
+sha256 = "1989c9a63674c01b0851523f6eaf21f1f4e233e678858423b5b9b6a24420b546"
+urls = [
+  "https://cdn.mysql.com/Downloads/MySQL-9.7/mysql-9.7.4.1-winx64.zip",
+  "https://downloads.mysql.com/archives/get/p/23/file/mysql-9.7.4.1-winx64.zip",
+]

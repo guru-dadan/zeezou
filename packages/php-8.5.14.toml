@@ -1,0 +1,9 @@
+name = "php"
+version = "8.5.14"
+os = "windows"
+arch = "x86_64"
+sha256 = "4cebe0d74f4945e2713062466d5d7cd32c50868ea38bc5606fe95360d582d8ae"
+urls = [
+  "https://downloads.php.net/~windows/releases/php-8.5.14-nts-Win32-vs17-x64.zip",
+  "https://downloads.php.net/~windows/releases/archives/php-8.5.14-nts-Win32-vs17-x64.zip",
+]

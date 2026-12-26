@@ -424,3 +424,17 @@ FodyWeavers.xsd
 
 # Official VS Code C# Dev Kit Extension exclusion
 #*.lscache
+
+# Zeezou
+/target/
+/apps/
+/config/
+/data/
+/downloads/
+/logs/
+/temp/
+/www/
+/zeezou.toml
+# Package manifests are source files. The rule above for NuGet folders would hide them.
+!/packages/
+!/packages/*.toml

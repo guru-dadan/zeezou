@@ -1,0 +1,162 @@
+# Zeezou roadmap
+
+Zeezou is a free, portable local server manager for Windows, Linux, and macOS. This page lists what will be built and in what order: Windows first, then Linux, then macOS. Versions ship when they are ready, not on fixed dates.
+
+## Principles
+
+1. **Free, with nothing locked.** No site limits, trials, or paid tier.
+2. **Portable.** Everything lives in one folder.
+3. **No admin rights by default.** Features that need them are optional.
+4. **Verified downloads.** Every package has a known source and a SHA-256 checksum.
+5. **Small.** The core is written in Rust and the desktop app uses Tauri.
+6. **Native.** No WSL, Docker, or virtual machine. Services run directly on the operating system.
+
+## Folder layout
+
+```text
+zeezou/
+├── apps/       # programs, one folder per version (apps/php/8.4/)
+├── config/     # generated configuration
+├── data/       # database files, never touched by updates
+├── logs/
+├── packages/   # package manifests
+└── www/        # your projects
+```
+
+## Stage 0: Feasibility (Windows)
+
+Prove the riskiest parts before writing the app. Results are in [docs/stage-0.md](docs/stage-0.md).
+
+- [x] Run PHP, Nginx, and MySQL by hand from one folder
+- [x] Serve parallel requests through `php-cgi` workers on every PHP version to be supported
+- [ ] Test on a clean Windows install and list missing libraries
+- [x] Decide how to provide the Visual C++ runtime without admin rights
+- [x] Decide what supervises services after `zez start` exits
+
+**Done when:** a PHP page that reads from MySQL works on a clean Windows install without any installer.
+
+## v0.1: Basic CLI (Windows)
+
+Packages:
+
+- [x] Package manifest format: name, version, OS, architecture, SHA-256, and one or more URLs
+- [x] Fallback URLs, because PHP moves old Windows releases to an archive folder
+- [x] `zez install`: download, verify, and extract
+- [x] First packages: PHP, Nginx, MySQL
+- [x] Clear message when the Visual C++ runtime is missing
+
+Services:
+
+- [x] `zez start`, `zez stop`, and `zez status`
+- [x] Process tracking, health checks, and cleanup of orphaned processes
+- [x] MySQL first run: create the data folder and set up the root account
+- [x] Clean MySQL shutdown, so data is not damaged
+- [x] Clear messages when a port is already in use
+- [x] Services listen on `127.0.0.1` only
+
+Sites:
+
+- [x] One site from `www/`, served at `name.localhost:8080`
+
+**Done when:** someone new can run their first PHP site on Windows using only the README.
+
+## v0.2: Sites and PHP versions
+
+- [ ] `zez use php@8.3` to change the default version
+- [ ] A different PHP version for each site
+- [ ] Unlimited local sites at `name.localhost:8080`
+- [ ] Mailpit package, with PHP email routed to it automatically
+- [ ] Package updates that leave `data/` alone
+- [ ] Database backup before a MySQL update
+
+**Done when:** two sites on different PHP versions run at the same time.
+
+## v0.3: Desktop app
+
+- [ ] Start, Stop, and Update buttons
+- [ ] Tray icon
+- [ ] Log viewer
+- [ ] English and Indonesian
+- [ ] Code signing for Windows, or instructions for the SmartScreen warning
+
+**Done when:** everything in v0.2 works without a terminal.
+
+## v0.4: Linux
+
+- [ ] Choose the source of PHP and Nginx binaries
+- [ ] PHP-FPM in place of `php-cgi`
+- [ ] CLI and desktop app on at least two Linux distributions
+- [ ] List missing libraries on each distribution
+
+**Done when:** everything in v0.3 works on two Linux distributions without system packages for PHP, Nginx, or MySQL.
+
+## v0.5: Apache, domains, and HTTPS
+
+- [ ] Apache on Windows and Linux
+- [ ] Apache builds for Linux through GitHub Actions
+- [ ] Switching between Nginx and Apache
+- [ ] `.test` domains (optional, needs admin rights)
+- [ ] Local HTTPS with mkcert (optional)
+- [ ] Reverse proxy to Node.js, Python, or Go apps
+
+**Done when:** the same site works on Nginx and Apache, over HTTPS, at a `.test` domain.
+
+## v0.6: macOS
+
+- [ ] macOS on Apple Silicon and Intel
+- [ ] Apache builds for macOS through GitHub Actions
+- [ ] Instructions for opening the app on macOS before it is notarized
+
+**Done when:** everything in v0.5 works on Apple Silicon and Intel.
+
+## v1.0: Stable
+
+- [ ] Manifest format and folder layout frozen, with migrations for any later change
+- [ ] Automated tests on all three systems
+- [ ] In-app updates
+- [ ] Complete documentation and contributor guide
+
+**Done when:** a v0.6 folder upgrades to v1.0 on all three systems without losing sites or data.
+
+## After v1.0
+
+Built according to demand:
+
+| Area | Candidates |
+|---|---|
+| Databases | MariaDB, PostgreSQL, MongoDB |
+| Cache | Valkey or Redis, Memcached |
+| Languages | Node.js, Python, Go |
+| Web servers | Caddy, FrankenPHP |
+| Tools | Cloudflare Tunnel, cron, Adminer or phpMyAdmin |
+| Workflow | Service groups, project export and import |
+| AI | MCP server for checking services and logs |
+
+### Server mode (under consideration)
+
+Zeezou is a development tool. A separate, opt-in server mode would need all of the following before it could be recommended for public sites:
+
+- [ ] Services that start at boot and restart after a crash
+- [ ] Each service running as its own limited user
+- [ ] Safe defaults: no blank database passwords, no visible PHP errors
+- [ ] Trusted HTTPS certificates with automatic renewal
+- [ ] Scheduled backups with a tested restore
+- [ ] Fast security updates for every supported package
+
+## Not planned
+
+- Screenshot and image compression tools
+- A built-in AI assistant
+
+## Known technical challenges
+
+| Challenge | Plan |
+|---|---|
+| PHP-FPM is not available on Windows | Use `php-cgi` with several workers on Windows and PHP-FPM elsewhere |
+| Nginx for Windows is a beta, and only one worker does any work | Accept it for local development, and offer Apache from v0.5 |
+| PHP for Windows needs the Visual C++ runtime | Decide in Stage 0, and detect it before starting PHP |
+| Old PHP downloads move to an archive folder | Several URLs per package, all checked against one SHA-256 |
+| No official portable Nginx or Apache for Linux and macOS | Verified third-party binaries, or our own builds in GitHub Actions |
+| Linux binaries can fail on a different glibc version | Static binaries, or builds made on an older distribution |
+| Ports 80 and 443 usually need admin rights on Linux | Use port 8080 by default |
+| MySQL data is hard to move back to an older version | Back up before every update |

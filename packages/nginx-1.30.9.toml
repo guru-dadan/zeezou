@@ -1,0 +1,8 @@
+name = "nginx"
+version = "1.30.9"
+os = "windows"
+arch = "x86_64"
+sha256 = "db2abd0f1a9fcee92a07ecaeb929a721fe40efe1171ea8cecb3317297791559a"
+urls = [
+  "https://nginx.org/download/nginx-1.30.9.zip",
+]

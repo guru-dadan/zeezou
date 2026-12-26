@@ -1,0 +1,102 @@
+//! Package manifests: one TOML file per package version in `packages/`.
+
+use std::path::Path;
+
+use anyhow::{Context, Result, bail};
+use serde::Deserialize;
+
+#[derive(Deserialize, Debug, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct Manifest {
+    pub name: String,
+    pub version: String,
+    pub os: String,
+    pub arch: String,
+    pub sha256: String,
+    /// Tried in order. Every one must serve the same file.
+    pub urls: Vec<String>,
+}
+
+impl Manifest {
+    pub fn parse(text: &str) -> Result<Self> {
+        let m: Manifest = toml::from_str(text)?;
+        // Name and version become folder names, so they must not contain path parts.
+        let safe = |s: &str| {
+            !s.is_empty() && !s.starts_with('.') && s.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
+        };
+        if !safe(&m.name) || !safe(&m.version) {
+            bail!("invalid package name or version");
+        }
+        if m.sha256.len() != 64 || !m.sha256.chars().all(|c| c.is_ascii_hexdigit()) {
+            bail!("sha256 must be 64 hexadecimal characters");
+        }
+        if m.urls.is_empty() {
+            bail!("at least one URL is required");
+        }
+        Ok(m)
+    }
+}
+
+/// Compares versions number by number, so that 8.10 is newer than 8.9.
+pub fn version_key(version: &str) -> Vec<u64> {
+    version.split(|c: char| !c.is_ascii_digit()).filter_map(|p| p.parse().ok()).collect()
+}
+
+/// `8.4` matches `8.4` and `8.4.14`, but not `8.40`.
+pub fn version_matches(version: &str, wanted: &str) -> bool {
+    version == wanted || version.starts_with(&format!("{wanted}."))
+}
+
+/// The newest manifest in `dir` for this computer that matches `name` or `name@version`.
+pub fn find(dir: &Path, spec: &str) -> Result<Manifest> {
+    let (name, wanted) = match spec.split_once('@') {
+        Some((n, v)) => (n, Some(v)),
+        None => (spec, None),
+    };
+    let entries = std::fs::read_dir(dir).with_context(|| format!("no package folder at {}", dir.display()))?;
+    let mut best: Option<Manifest> = None;
+    for entry in entries {
+        let path = entry?.path();
+        if path.extension().is_none_or(|e| e != "toml") {
+            continue;
+        }
+        let m = Manifest::parse(&std::fs::read_to_string(&path)?)
+            .with_context(|| format!("bad manifest {}", path.display()))?;
+        if m.name != name || m.os != std::env::consts::OS || m.arch != std::env::consts::ARCH {
+            continue;
+        }
+        if wanted.is_some_and(|w| !version_matches(&m.version, w)) {
+            continue;
+        }
+        if best.as_ref().is_none_or(|b| version_key(&m.version) > version_key(&b.version)) {
+            best = Some(m);
+        }
+    }
+    best.with_context(|| format!("no package matches '{spec}'"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn version_prefix_stops_at_dots() {
+        assert!(version_matches("8.4.14", "8.4"));
+        assert!(!version_matches("8.40.1", "8.4"));
+        assert!(version_key("8.10.0") > version_key("8.9.9"));
+    }
+
+    #[test]
+    fn rejects_path_tricks_and_bad_hashes() {
+        let make = |name: &str, sha: &str| {
+            Manifest::parse(&format!(
+                "name='{name}'\nversion='1.0'\nos='windows'\narch='x86_64'\nsha256='{sha}'\nurls=['https://x/y.zip']"
+            ))
+        };
+        let good = "a".repeat(64);
+        assert!(make("php", &good).is_ok());
+        assert!(make("..", &good).is_err());
+        assert!(make("a/b", &good).is_err());
+        assert!(make("php", "abc").is_err());
+    }
+}
