@@ -82,4 +82,4 @@ Tested on 2026-12-26 with the official `mysql-9.7.4.1-winx64.zip` (the server re
 | Start 9.7 on a data folder created by 8.4.13 | Upgraded automatically, test rows intact |
 | Go back to 8.4.13 after that | MySQL refuses to start: downgrade is not permitted |
 
-`zez` uses the newest installed version, so installing 9.7 upgrades 8.4 data on the next start without asking, and it cannot be undone. `zez` needs a guard or a backup for this.
+Because of this, `zez` gives each series its own data folder. Installing 9.7 does not switch away from a series that already has data. `zez use mysql@9.7` switches, and starts with an empty database. Tested by switching from 8.4 to 9.7 and back: the 8.4 rows were intact.

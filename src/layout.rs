@@ -1,16 +1,17 @@
 //! The portable folder: where everything lives, and the optional settings file.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 #[derive(Clone)]
 pub struct Layout {
     pub root: PathBuf,
 }
 
-#[derive(Deserialize, Clone, Copy)]
+#[derive(Serialize, Deserialize, Clone, Copy)]
 #[serde(default, deny_unknown_fields)]
 pub struct Ports {
     pub http: u16,
@@ -24,10 +25,13 @@ impl Default for Ports {
     }
 }
 
-#[derive(Deserialize, Default)]
+/// The content of `zeezou.toml`. Everything in it is optional.
+#[derive(Serialize, Deserialize, Default)]
 #[serde(default, deny_unknown_fields)]
-struct Settings {
-    ports: Ports,
+pub struct Settings {
+    pub ports: Ports,
+    /// Chosen versions, such as `mysql = "8.4"`. Set by `zez use`.
+    pub versions: BTreeMap<String, String>,
 }
 
 impl Layout {
@@ -45,14 +49,27 @@ impl Layout {
         Ok(Layout { root })
     }
 
-    pub fn ports(&self) -> Result<Ports> {
+    pub fn settings(&self) -> Result<Settings> {
         let path = self.root.join("zeezou.toml");
         if !path.exists() {
-            return Ok(Ports::default());
+            return Ok(Settings::default());
         }
         let text = std::fs::read_to_string(&path)?;
-        let settings: Settings = toml::from_str(&text).with_context(|| format!("cannot read {}", path.display()))?;
-        Ok(settings.ports)
+        toml::from_str(&text).with_context(|| format!("cannot read {}", path.display()))
+    }
+
+    pub fn save_settings(&self, settings: &Settings) -> Result<()> {
+        std::fs::write(self.root.join("zeezou.toml"), toml::to_string(settings)?)?;
+        Ok(())
+    }
+
+    /// Each MySQL series has its own data folder, so one never upgrades the data of another.
+    pub fn mysql_data(&self, series: &str) -> PathBuf {
+        self.data().join(format!("mysql-{series}"))
+    }
+
+    pub fn mysql_client(&self, series: &str) -> PathBuf {
+        self.config().join(format!("mysql-client-{series}.ini"))
     }
 
     pub fn apps(&self) -> PathBuf {

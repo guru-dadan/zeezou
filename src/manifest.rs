@@ -47,6 +47,11 @@ pub fn version_matches(version: &str, wanted: &str) -> bool {
     version == wanted || version.starts_with(&format!("{wanted}."))
 }
 
+/// The release series of a version: `9.7` for `9.7.4.1`.
+pub fn series(version: &str) -> String {
+    version.split('.').take(2).collect::<Vec<_>>().join(".")
+}
+
 /// The newest manifest in `dir` for this computer that matches `name` or `name@version`.
 pub fn find(dir: &Path, spec: &str) -> Result<Manifest> {
     let (name, wanted) = match spec.split_once('@') {
@@ -84,6 +89,7 @@ mod tests {
         assert!(version_matches("8.4.14", "8.4"));
         assert!(!version_matches("8.40.1", "8.4"));
         assert!(version_key("8.10.0") > version_key("8.9.9"));
+        assert_eq!(series("9.7.4.1"), "9.7");
     }
 
     #[test]

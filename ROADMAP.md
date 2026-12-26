@@ -64,6 +64,10 @@ Sites:
 
 - [ ] `zez use php@8.3` to change the default version
 - [ ] A different PHP version for each site
+- [x] `zez use mysql@9.7` to change the MySQL series, each with its own data folder
+- [ ] Two MySQL series running at once, on different ports, chosen per site
+- [ ] A settings file for each site: PHP version and MySQL version
+- [ ] Move databases to another MySQL series by export and import
 - [ ] Unlimited local sites at `name.localhost:8080`
 - [ ] Mailpit package, with PHP email routed to it automatically
 - [ ] Package updates that leave `data/` alone

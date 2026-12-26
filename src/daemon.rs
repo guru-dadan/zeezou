@@ -7,6 +7,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::process::CommandExt;
+use std::path::PathBuf;
 use std::process::{Child, Stdio};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
@@ -16,6 +17,7 @@ use serde::{Deserialize, Serialize};
 use windows_sys::Win32::System::Threading::{CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW};
 
 use crate::layout::{Layout, Ports, slashes};
+use crate::manifest::series;
 use crate::services::{self, Apps};
 use crate::win::{self, Job};
 
@@ -26,6 +28,9 @@ pub struct State {
     pub error: String,
     #[serde(default)]
     pub url: String,
+    /// The file that holds the MySQL password.
+    #[serde(default)]
+    pub mysql_client: String,
     #[serde(default)]
     pub services: Vec<ServiceState>,
 }
@@ -80,7 +85,7 @@ pub fn start(layout: &Layout) -> Result<State> {
     }
     let apps = services::apps(layout)?;
     services::check_runtime(&apps)?;
-    services::check_ports(&layout.ports()?)?;
+    services::check_ports(&layout.settings()?.ports)?;
     let _ = fs::remove_file(layout.run().join("state.toml"));
     let _ = fs::remove_file(layout.run().join("stop"));
 
@@ -142,7 +147,7 @@ struct Running {
 pub fn run(layout: &Layout) -> Result<()> {
     let _lock = try_lock(layout).context("another zez is already running")?;
     let job = Job::enclose_self()?;
-    let ports = layout.ports()?;
+    let ports = layout.settings()?.ports;
     let apps = services::apps(layout)?;
     let mut running = Vec::new();
     let mut state = State::default();
@@ -192,7 +197,8 @@ fn wait_listening(job: &Job, service: &mut Running, port: u16, log: &str) -> Res
 /// On the first run a query must succeed, which proves that the password was set.
 /// Later only an answer is needed, because the owner may have changed the password.
 fn wait_mysql_ready(layout: &Layout, apps: &Apps, running: &mut [Running], first_run: bool) -> Result<()> {
-    let defaults = format!("--defaults-file={}", slashes(&layout.config().join("mysql-client.ini")));
+    let client = layout.mysql_client(&series(&apps.mysql.version));
+    let defaults = format!("--defaults-file={}", slashes(&client));
     let deadline = Instant::now() + Duration::from_secs(90);
     loop {
         let mut probe = if first_run {
@@ -225,14 +231,19 @@ fn random_password() -> Result<String> {
     Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
 }
 
+fn needs_password(layout: &Layout, series: &str) -> PathBuf {
+    layout.run().join(format!("mysql-{series}-needs-password"))
+}
+
 /// Creates the data folder on the first run. An existing folder is never touched.
 fn prepare_mysql(layout: &Layout, apps: &Apps) -> Result<()> {
-    let data = layout.data().join("mysql");
+    let series = series(&apps.mysql.version);
+    let data = layout.mysql_data(&series);
     if data.exists() {
         return Ok(());
     }
     // Initialize elsewhere first, so an interrupted run leaves no half data folder.
-    let fresh = layout.data().join("mysql-init");
+    let fresh = layout.data().join(format!("mysql-{series}.init"));
     if fresh.exists() {
         fs::remove_dir_all(&fresh)?;
     }
@@ -244,7 +255,7 @@ fn prepare_mysql(layout: &Layout, apps: &Apps) -> Result<()> {
     if !status.success() {
         bail!("MySQL could not create its data folder ({status}). See logs/mysql.log");
     }
-    fs::write(layout.run().join("mysql-needs-password"), "")?;
+    fs::write(needs_password(layout, &series), "")?;
     fs::rename(fresh, data)?;
     Ok(())
 }
@@ -267,14 +278,17 @@ fn start_services(
 
     prepare_mysql(layout, apps)?;
     note("configs and data folder ready");
-    let marker = layout.run().join("mysql-needs-password");
+    let series = series(&apps.mysql.version);
+    let marker = needs_password(layout, &series);
+    let client = layout.mysql_client(&series);
+    state.mysql_client = client.display().to_string();
     let init = layout.run().join("init.sql");
     let first_run = marker.exists();
     let mut mysqld = services::command(&apps.mysql.dir.join("bin/mysqld.exe"), layout);
     mysqld.arg(format!("--defaults-file={}", slashes(&layout.config().join("my.ini"))));
     if first_run {
         let password = random_password()?;
-        File::create(layout.config().join("mysql-client.ini"))?.write_all(
+        File::create(&client)?.write_all(
             format!("[client]\nuser=root\npassword={password}\nhost=127.0.0.1\nport={}\n", ports.mysql).as_bytes(),
         )?;
         fs::write(&init, format!("ALTER USER 'root'@'localhost' IDENTIFIED BY '{password}';\n"))?;
@@ -331,7 +345,7 @@ fn shut_down(layout: &Layout, apps: &Apps, running: &mut [Running]) {
         let asked = match service.name {
             "Nginx" => services::nginx_command(layout, apps).args(["-s", "quit"]).status().is_ok_and(|s| s.success()),
             "MySQL" => services::command(&apps.mysql.dir.join("bin/mysqladmin.exe"), layout)
-                .arg(format!("--defaults-file={}", slashes(&layout.config().join("mysql-client.ini"))))
+                .arg(format!("--defaults-file={}", slashes(&layout.mysql_client(&series(&apps.mysql.version)))))
                 .arg("shutdown")
                 .status()
                 .is_ok_and(|s| s.success()),

@@ -9,7 +9,7 @@ use anyhow::{Context, Result, bail};
 use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
 
 use crate::layout::{Layout, Ports, slashes};
-use crate::manifest::version_key;
+use crate::manifest::{series, version_key, version_matches};
 use crate::win;
 
 pub struct App {
@@ -28,10 +28,19 @@ pub struct Site {
     pub root: PathBuf,
 }
 
-/// The newest installed version of a package.
-fn installed(layout: &Layout, name: &str, program: &str) -> Result<App> {
-    let base = layout.apps().join(name);
-    let mut found: Vec<App> = fs::read_dir(&base)
+fn program(name: &str) -> Result<&'static str> {
+    match name {
+        "mysql" => Ok("bin/mysqld.exe"),
+        "php" => Ok("php-cgi.exe"),
+        "nginx" => Ok("nginx.exe"),
+        _ => bail!("unknown service '{name}'. Use mysql, php, or nginx."),
+    }
+}
+
+/// Installed versions of a package, oldest first.
+fn installed(layout: &Layout, name: &str) -> Result<Vec<App>> {
+    let program = program(name)?;
+    let mut found: Vec<App> = fs::read_dir(layout.apps().join(name))
         .into_iter()
         .flatten()
         .flatten()
@@ -39,15 +48,44 @@ fn installed(layout: &Layout, name: &str, program: &str) -> Result<App> {
         .filter(|a| !a.version.ends_with(".partial") && a.dir.join(program).is_file())
         .collect();
     found.sort_by_key(|a| version_key(&a.version));
-    found.pop().with_context(|| format!("{name} is not installed. Run: zez install {name}"))
+    Ok(found)
+}
+
+/// The index of the version to run, from a list sorted oldest first.
+/// A chosen version wins. Otherwise the newest one that already has data, then the newest.
+fn choose(versions: &[&str], wanted: Option<&str>, has_data: impl Fn(&str) -> bool) -> Option<usize> {
+    match wanted {
+        Some(w) => versions.iter().rposition(|v| version_matches(v, w)),
+        None => versions.iter().rposition(|v| has_data(v)).or(versions.len().checked_sub(1)),
+    }
+}
+
+fn selected(layout: &Layout, name: &str, wanted: Option<&str>) -> Result<App> {
+    let mut found = installed(layout, name)?;
+    let versions: Vec<&str> = found.iter().map(|a| a.version.as_str()).collect();
+    // So that installing a newer MySQL does not switch away from the databases in use.
+    let has_data = |v: &str| name == "mysql" && layout.mysql_data(&series(v)).is_dir();
+    let missing = || match wanted {
+        Some(w) => format!("{name} {w} is not installed. Run: zez install {name}@{w}"),
+        None => format!("{name} is not installed. Run: zez install {name}"),
+    };
+    let index = choose(&versions, wanted, has_data).with_context(missing)?;
+    Ok(found.swap_remove(index))
 }
 
 pub fn apps(layout: &Layout) -> Result<Apps> {
-    Ok(Apps {
-        mysql: installed(layout, "mysql", "bin/mysqld.exe")?,
-        php: installed(layout, "php", "php-cgi.exe")?,
-        nginx: installed(layout, "nginx", "nginx.exe")?,
-    })
+    let wanted = layout.settings()?.versions;
+    let pick = |name: &str| selected(layout, name, wanted.get(name).map(String::as_str));
+    Ok(Apps { mysql: pick("mysql")?, php: pick("php")?, nginx: pick("nginx")? })
+}
+
+/// `zez use name@version`. Returns the version that will run.
+pub fn use_version(layout: &Layout, name: &str, wanted: &str) -> Result<String> {
+    let version = selected(layout, name, Some(wanted))?.version;
+    let mut settings = layout.settings()?;
+    settings.versions.insert(name.into(), wanted.into());
+    layout.save_settings(&settings)?;
+    Ok(version)
 }
 
 /// PHP and MySQL need the Visual C++ runtime, from Windows or from their own folder.
@@ -139,7 +177,7 @@ pub fn write_configs(layout: &Layout, apps: &Apps, ports: &Ports, site: &Site) -
     let my = format!(
         "{note}[mysqld]\nbasedir=\"{}\"\ndatadir=\"{}\"\nport={}\nbind-address=127.0.0.1\nmysqlx=0\nlog-error=\"{}\"\n",
         slashes(&apps.mysql.dir),
-        slashes(&layout.data().join("mysql")),
+        slashes(&layout.mysql_data(&series(&apps.mysql.version))),
         ports.mysql,
         slashes(&layout.logs().join("mysql.log")),
     );
@@ -202,4 +240,20 @@ pub fn nginx_command(layout: &Layout, apps: &Apps) -> Command {
     let mut c = command(&apps.nginx.dir.join("nginx.exe"), layout);
     c.arg("-p").arg(&layout.root).args(["-e", "logs/nginx-error.log", "-c", "config/nginx.conf"]);
     c
+}
+
+#[cfg(test)]
+mod tests {
+    use super::choose;
+
+    #[test]
+    fn a_newer_mysql_does_not_take_over_existing_data() {
+        let installed = ["8.4.13", "9.7.4.1"];
+        let data_in_84 = |v: &str| v.starts_with("8.4");
+        assert_eq!(choose(&installed, None, data_in_84), Some(0));
+        assert_eq!(choose(&installed, Some("9.7"), data_in_84), Some(1));
+        assert_eq!(choose(&installed, None, |_| false), Some(1));
+        assert_eq!(choose(&installed, Some("8.0"), data_in_84), None);
+        assert_eq!(choose(&[], None, |_| false), None);
+    }
 }

@@ -10,7 +10,7 @@ mod manifest;
 mod services;
 mod win;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 
 use crate::layout::Layout;
@@ -28,6 +28,11 @@ enum Command {
     Install {
         #[arg(required = true)]
         packages: Vec<String>,
+    },
+    /// Choose the version to run, for example: zez use mysql@9.7
+    Use {
+        /// name@version, where name is mysql, php, or nginx
+        package: String,
     },
     /// Start MySQL, PHP, and Nginx in the background
     Start,
@@ -55,11 +60,19 @@ fn run(command: Command) -> Result<()> {
                 install::install(&layout, &package)?;
             }
         }
+        Command::Use { package } => {
+            let (name, wanted) = package.split_once('@').context("write it as name@version, such as php@8.3")?;
+            let version = services::use_version(&layout, name, wanted)?;
+            println!("Using {name} {version}.");
+            if daemon::is_running(&layout) {
+                println!("Run zez stop, then zez start, to apply it.");
+            }
+        }
         Command::Start => {
             let state = daemon::start(&layout)?;
             print_services(&state);
             println!("\nSite: {}", state.url);
-            println!("MySQL password: see {}", layout.config().join("mysql-client.ini").display());
+            println!("MySQL password: see {}", state.mysql_client);
         }
         Command::Stop => {
             if daemon::stop(&layout)? {

@@ -71,7 +71,13 @@ sha256 = "..."
 urls = ["https://..."]
 ```
 
-The MySQL root password is created on the first start and saved in `config/mysql-client.ini`.
+To choose a version that is installed, use `zez use`:
+
+```powershell
+.\target\release\zez.exe use mysql@9.7
+```
+
+Each MySQL series has its own data folder, such as `data/mysql-9.7`, and its own root password in `config/mysql-client-9.7.ini`. Changing series never upgrades or moves your databases: a new series starts empty.
 
 ## Planned packages
 
