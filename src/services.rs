@@ -8,7 +8,7 @@ use std::process::{Command, Stdio};
 use anyhow::{Context, Result, bail};
 use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
 
-use crate::layout::{Layout, Ports, slashes};
+use crate::layout::{Layout, slashes};
 use crate::manifest::{series, version_key, version_matches};
 use crate::win;
 
@@ -17,15 +17,29 @@ pub struct App {
     pub dir: PathBuf,
 }
 
-pub struct Apps {
+/// What one start runs: the programs, and the sites they serve.
+pub struct Plan {
     pub mysql: App,
-    pub php: App,
     pub nginx: App,
+    /// Each PHP version in use once. The default version is first.
+    pub php: Vec<App>,
+    pub sites: Vec<Site>,
+    /// Folders in `www/` that cannot be served because of their names.
+    pub skipped: Vec<String>,
 }
 
 pub struct Site {
     pub name: String,
     pub root: PathBuf,
+    /// Position in `Plan::php`.
+    pub php: usize,
+}
+
+/// One `php-cgi` port for each PHP version.
+pub struct Ports {
+    pub http: u16,
+    pub mysql: u16,
+    pub php: Vec<u16>,
 }
 
 fn program(name: &str) -> Result<&'static str> {
@@ -73,28 +87,114 @@ fn selected(layout: &Layout, name: &str, wanted: Option<&str>) -> Result<App> {
     Ok(found.swap_remove(index))
 }
 
-pub fn apps(layout: &Layout) -> Result<Apps> {
-    let wanted = layout.settings()?.versions;
-    let pick = |name: &str| selected(layout, name, wanted.get(name).map(String::as_str));
-    Ok(Apps { mysql: pick("mysql")?, php: pick("php")?, nginx: pick("nginx")? })
+/// Host names allow letters, digits, and hyphens. Lowercase only, so that a URL names one folder.
+fn is_site_name(name: &str) -> bool {
+    !name.is_empty()
+        && !name.starts_with('-')
+        && name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
 }
 
-/// `zez use name@version`. Returns the version that will run.
-pub fn use_version(layout: &Layout, name: &str, wanted: &str) -> Result<String> {
-    let version = selected(layout, name, Some(wanted))?.version;
+/// Every folder in `www/`, split into usable site names and the rest. A demo is created when empty.
+fn site_folders(layout: &Layout) -> Result<(Vec<String>, Vec<String>)> {
+    let mut all: Vec<String> = fs::read_dir(layout.www())?
+        .flatten()
+        .filter(|e| e.path().is_dir())
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| !n.starts_with('.'))
+        .collect();
+    all.sort();
+    let (mut names, skipped): (Vec<_>, Vec<_>) = all.into_iter().partition(|n| is_site_name(n));
+    if names.is_empty() {
+        let dir = layout.www().join("demo");
+        fs::create_dir_all(&dir)?;
+        fs::write(dir.join("index.php"), "<?php\necho 'Zeezou is running PHP ', PHP_VERSION;\n")?;
+        names.push("demo".into());
+    }
+    Ok((names, skipped))
+}
+
+pub fn plan(layout: &Layout) -> Result<Plan> {
+    let settings = layout.settings()?;
+    let pick = |name: &str| selected(layout, name, settings.versions.get(name).map(String::as_str));
+    let mut php = vec![pick("php")?];
+    let (names, skipped) = site_folders(layout)?;
+    let mut sites = Vec::new();
+    for name in names {
+        let app = match settings.sites.get(&name).and_then(|s| s.php.as_deref()) {
+            Some(wanted) => Some(selected(layout, "php", Some(wanted)).with_context(|| format!("site {name}"))?),
+            None => None,
+        };
+        let index = match app {
+            None => 0,
+            Some(app) => php.iter().position(|p| p.version == app.version).unwrap_or_else(|| {
+                php.push(app);
+                php.len() - 1
+            }),
+        };
+        let dir = layout.www().join(&name);
+        let public = dir.join("public");
+        let root = if public.join("index.php").is_file() { public } else { dir };
+        sites.push(Site { name, root, php: index });
+    }
+    Ok(Plan { mysql: pick("mysql")?, nginx: pick("nginx")?, php, sites, skipped })
+}
+
+/// `zez use name@version`, for everything or for one site. `default` removes the choice.
+/// Returns the version that will run.
+pub fn use_version(layout: &Layout, name: &str, wanted: &str, site: Option<&str>) -> Result<String> {
+    program(name)?;
+    let choice = (wanted != "default").then_some(wanted);
     let mut settings = layout.settings()?;
-    settings.versions.insert(name.into(), wanted.into());
-    layout.save_settings(&settings)?;
-    Ok(version)
+    match site {
+        Some(site) => {
+            if name != "php" {
+                bail!("only PHP can be chosen per site. MySQL per site is not built yet.");
+            }
+            if !is_site_name(site) || !layout.www().join(site).is_dir() {
+                bail!("there is no site folder www/{site}");
+            }
+            let wanted_here = choice.or_else(|| settings.versions.get(name).map(String::as_str));
+            let version = selected(layout, name, wanted_here)?.version;
+            match choice {
+                Some(c) => settings.sites.entry(site.into()).or_default().php = Some(c.into()),
+                None => {
+                    settings.sites.remove(site);
+                }
+            }
+            layout.save_settings(&settings)?;
+            Ok(version)
+        }
+        None => {
+            let version = selected(layout, name, choice)?.version;
+            match choice {
+                Some(c) => settings.versions.insert(name.into(), c.into()),
+                None => settings.versions.remove(name),
+            };
+            layout.save_settings(&settings)?;
+            Ok(version)
+        }
+    }
+}
+
+/// Gives each PHP version its own port, counting up from the one in `zeezou.toml`.
+pub fn ports(base: &crate::layout::Ports, php_versions: usize) -> Result<Ports> {
+    if base.http == base.php || base.http == base.mysql || base.php == base.mysql {
+        bail!("The http, php, and mysql ports in zeezou.toml must be different.");
+    }
+    let php: Vec<u16> =
+        (base.php..=u16::MAX).filter(|p| *p != base.http && *p != base.mysql).take(php_versions).collect();
+    if php.len() < php_versions {
+        bail!("Not enough ports above {} for PHP.", base.php);
+    }
+    Ok(Ports { http: base.http, mysql: base.mysql, php })
 }
 
 /// PHP and MySQL need the Visual C++ runtime, from Windows or from their own folder.
-pub fn check_runtime(apps: &Apps) -> Result<()> {
+pub fn check_runtime(plan: &Plan) -> Result<()> {
     let system = PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into())).join("System32");
     let mut missing = Vec::new();
-    for (name, app, dir) in
-        [("PHP", &apps.php, apps.php.dir.clone()), ("MySQL", &apps.mysql, apps.mysql.dir.join("bin"))]
-    {
+    let php = plan.php.iter().map(|app| ("PHP", app, app.dir.clone()));
+    for (name, app, dir) in php.chain([("MySQL", &plan.mysql, plan.mysql.dir.join("bin"))]) {
         let mut needed = vec!["vcruntime140.dll", "msvcp140.dll"];
         if name != "PHP" || version_key(&app.version) >= vec![8] {
             needed.push("vcruntime140_1.dll");
@@ -117,12 +217,11 @@ pub fn check_runtime(apps: &Apps) -> Result<()> {
     Ok(())
 }
 
-pub fn check_ports(ports: &Ports) -> Result<()> {
-    if ports.http == ports.php || ports.http == ports.mysql || ports.php == ports.mysql {
-        bail!("The http, php, and mysql ports in zeezou.toml must be different.");
-    }
+pub fn check_ports(plan: &Plan, ports: &Ports) -> Result<()> {
     let listening = win::listeners();
-    let busy: Vec<String> = [("Nginx", ports.http), ("PHP", ports.php), ("MySQL", ports.mysql)]
+    let mut needed = vec![("Nginx".to_string(), ports.http), ("MySQL".to_string(), ports.mysql)];
+    needed.extend(plan.php.iter().zip(&ports.php).map(|(app, port)| (format!("PHP {}", app.version), *port)));
+    let busy: Vec<String> = needed
         .into_iter()
         .filter_map(|(name, port)| {
             let (_, pid) = listening.iter().find(|(p, _)| *p == port)?;
@@ -135,56 +234,38 @@ pub fn check_ports(ports: &Ports) -> Result<()> {
     Ok(())
 }
 
-/// v0.1 serves one site: the first folder in `www/`. A demo is created when there is none.
-pub fn site(layout: &Layout) -> Result<Site> {
-    let valid =
-        |n: &str| !n.starts_with('-') && n.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
-    let mut names: Vec<String> = fs::read_dir(layout.www())?
-        .flatten()
-        .filter(|e| e.path().is_dir())
-        .map(|e| e.file_name().to_string_lossy().into_owned())
-        .filter(|n| valid(n))
-        .collect();
-    names.sort();
-    let name = match names.into_iter().next() {
-        Some(name) => name,
-        None => {
-            let dir = layout.www().join("demo");
-            fs::create_dir_all(&dir)?;
-            fs::write(dir.join("index.php"), "<?php\necho 'Zeezou is running PHP ', PHP_VERSION;\n")?;
-            "demo".into()
-        }
-    };
-    let dir = layout.www().join(&name);
-    let public = dir.join("public");
-    let root = if public.join("index.php").is_file() { public } else { dir };
-    Ok(Site { name, root })
+pub fn php_ini(layout: &Layout, version: &str) -> PathBuf {
+    layout.config().join(format!("php-{version}.ini"))
 }
 
-pub fn write_configs(layout: &Layout, apps: &Apps, ports: &Ports, site: &Site) -> Result<()> {
+pub fn write_configs(layout: &Layout, plan: &Plan, ports: &Ports) -> Result<()> {
     let note = "# Generated by zez on every start. Changes are lost.\n";
-    let php = slashes(&apps.php.dir);
-    let mut ini = String::from("; Generated by zez on every start. Changes are lost.\n[PHP]\n");
-    ini += &format!("extension_dir=\"{php}/ext\"\n");
-    for ext in ["curl", "fileinfo", "gd", "intl", "mbstring", "mysqli", "openssl", "pdo_mysql", "zip"] {
-        if apps.php.dir.join("ext").join(format!("php_{ext}.dll")).is_file() {
-            ini += &format!("extension={ext}\n");
+    for app in &plan.php {
+        let mut ini = String::from("; Generated by zez on every start. Changes are lost.\n[PHP]\n");
+        ini += &format!("extension_dir=\"{}/ext\"\n", slashes(&app.dir));
+        for ext in ["curl", "fileinfo", "gd", "intl", "mbstring", "mysqli", "openssl", "pdo_mysql", "zip"] {
+            // PHP 7 names the GD library php_gd2.dll.
+            let file = if ext == "gd" && version_key(&app.version) < vec![8] { "gd2" } else { ext };
+            if app.dir.join("ext").join(format!("php_{file}.dll")).is_file() {
+                ini += &format!("extension={file}\n");
+            }
         }
+        ini +=
+            &format!("display_errors=On\nlog_errors=On\nerror_log=\"{}\"\n", slashes(&layout.logs().join("php.log")));
+        fs::write(php_ini(layout, &app.version), ini)?;
     }
-    ini += &format!("display_errors=On\nlog_errors=On\nerror_log=\"{}\"\n", slashes(&layout.logs().join("php.log")));
-    fs::write(layout.config().join("php.ini"), ini)?;
 
     let my = format!(
         "{note}[mysqld]\nbasedir=\"{}\"\ndatadir=\"{}\"\nport={}\nbind-address=127.0.0.1\nmysqlx=0\nlog-error=\"{}\"\n",
-        slashes(&apps.mysql.dir),
-        slashes(&layout.mysql_data(&series(&apps.mysql.version))),
+        slashes(&plan.mysql.dir),
+        slashes(&layout.mysql_data(&series(&plan.mysql.version))),
         ports.mysql,
         slashes(&layout.logs().join("mysql.log")),
     );
     fs::write(layout.config().join("my.ini"), my)?;
 
-    let nginx = slashes(&apps.nginx.dir);
-    let conf = format!(
+    let nginx = slashes(&plan.nginx.dir);
+    let mut conf = format!(
         r#"{note}worker_processes 1;
 error_log logs/nginx-error.log;
 pid logs/nginx.pid;
@@ -193,13 +274,19 @@ http {{
   include "{nginx}/conf/mime.types";
   default_type application/octet-stream;
   access_log logs/access.log;
+  server_names_hash_bucket_size 128;
 
-  # Other host names are refused, so that a web page cannot reach the site by DNS tricks.
+  # Other host names are refused, so that a web page cannot reach the sites by DNS tricks.
   server {{
     listen 127.0.0.1:{http} default_server;
     return 444;
   }}
-
+"#,
+        http = ports.http,
+    );
+    for site in &plan.sites {
+        conf += &format!(
+            r#"
   server {{
     listen 127.0.0.1:{http};
     server_name {name}.localhost;
@@ -214,13 +301,14 @@ http {{
     }}
     location ~ /\. {{ deny all; }}
   }}
-}}
 "#,
-        http = ports.http,
-        name = site.name,
-        root = slashes(&site.root),
-        php_port = ports.php,
-    );
+            http = ports.http,
+            name = site.name,
+            root = slashes(&site.root),
+            php_port = ports.php[site.php],
+        );
+    }
+    conf += "}\n";
     fs::write(layout.config().join("nginx.conf"), conf)?;
     Ok(())
 }
@@ -236,15 +324,31 @@ pub fn command(program: &Path, layout: &Layout) -> Command {
     c
 }
 
-pub fn nginx_command(layout: &Layout, apps: &Apps) -> Command {
-    let mut c = command(&apps.nginx.dir.join("nginx.exe"), layout);
+pub fn nginx_command(layout: &Layout, plan: &Plan) -> Command {
+    let mut c = command(&plan.nginx.dir.join("nginx.exe"), layout);
     c.arg("-p").arg(&layout.root).args(["-e", "logs/nginx-error.log", "-c", "config/nginx.conf"]);
     c
 }
 
 #[cfg(test)]
 mod tests {
-    use super::choose;
+    use super::{choose, is_site_name, ports};
+    use crate::layout::Ports;
+
+    #[test]
+    fn site_names_are_host_names() {
+        assert!(is_site_name("my-blog2"));
+        for bad in ["", "-x", "My_App", "a.b", "a b"] {
+            assert!(!is_site_name(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn php_ports_skip_the_other_services() {
+        let base = Ports { http: 9001, php: 9000, mysql: 9002 };
+        assert_eq!(ports(&base, 3).unwrap().php, [9000, 9003, 9004]);
+        assert!(ports(&Ports { http: 80, php: 80, mysql: 3306 }, 1).is_err());
+    }
 
     #[test]
     fn a_newer_mysql_does_not_take_over_existing_data() {

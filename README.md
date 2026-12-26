@@ -77,6 +77,14 @@ To choose a version that is installed, use `zez use`:
 .\target\release\zez.exe use mysql@9.7
 ```
 
+Every folder in `www/` is a site, and each can use its own PHP version:
+
+```powershell
+.\target\release\zez.exe use php@8.3 --site blog
+```
+
+Folder names may use `a-z`, `0-9`, and `-`. If a site has a `public/index.php`, only `public/` is served. Use `php@default` to remove a choice. Changes apply after `zez stop` and `zez start`.
+
 Each MySQL series has its own data folder, such as `data/mysql-9.7`, and its own root password in `config/mysql-client-9.7.ini`. Changing series never upgrades or moves your databases: a new series starts empty.
 
 ## Planned packages

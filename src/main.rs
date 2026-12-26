@@ -31,8 +31,11 @@ enum Command {
     },
     /// Choose the version to run, for example: zez use mysql@9.7
     Use {
-        /// name@version, where name is mysql, php, or nginx
+        /// name@version, where name is mysql, php, or nginx. Use @default to undo a choice.
         package: String,
+        /// Choose the PHP version of one site only
+        #[arg(long)]
+        site: Option<String>,
     },
     /// Start MySQL, PHP, and Nginx in the background
     Start,
@@ -60,10 +63,13 @@ fn run(command: Command) -> Result<()> {
                 install::install(&layout, &package)?;
             }
         }
-        Command::Use { package } => {
+        Command::Use { package, site } => {
             let (name, wanted) = package.split_once('@').context("write it as name@version, such as php@8.3")?;
-            let version = services::use_version(&layout, name, wanted)?;
-            println!("Using {name} {version}.");
+            let version = services::use_version(&layout, name, wanted, site.as_deref())?;
+            match site {
+                Some(site) => println!("Site {site} uses {name} {version}."),
+                None => println!("Using {name} {version}."),
+            }
             if daemon::is_running(&layout) {
                 println!("Run zez stop, then zez start, to apply it.");
             }
@@ -71,7 +77,7 @@ fn run(command: Command) -> Result<()> {
         Command::Start => {
             let state = daemon::start(&layout)?;
             print_services(&state);
-            println!("\nSite: {}", state.url);
+            print_sites(&state);
             println!("MySQL password: see {}", state.mysql_client);
         }
         Command::Stop => {
@@ -84,9 +90,7 @@ fn run(command: Command) -> Result<()> {
         Command::Status => match daemon::read_state(&layout).filter(|_| daemon::is_running(&layout)) {
             Some(state) => {
                 print_services(&state);
-                if !state.url.is_empty() {
-                    println!("\nSite: {}", state.url);
-                }
+                print_sites(&state);
             }
             None => println!("Zeezou is stopped."),
         },
@@ -100,5 +104,18 @@ fn print_services(state: &daemon::State) {
     for s in &state.services {
         let status = if listening.iter().any(|(port, _)| *port == s.port) { "running" } else { "NOT RUNNING" };
         println!("{:<6} {:<10} port {:<5} {status}", s.name, s.version, s.port);
+    }
+}
+
+fn print_sites(state: &daemon::State) {
+    if !state.sites.is_empty() {
+        println!("\nSites:");
+        let width = state.sites.iter().map(|s| s.url.len()).max().unwrap_or(0);
+        for site in &state.sites {
+            println!("  {:<width$}  PHP {}", site.url, site.php);
+        }
+    }
+    if !state.skipped.is_empty() {
+        println!("\nNot served (use only a-z, 0-9, and - in folder names): {}", state.skipped.join(", "));
     }
 }

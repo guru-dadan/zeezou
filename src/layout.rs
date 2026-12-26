@@ -32,6 +32,15 @@ pub struct Settings {
     pub ports: Ports,
     /// Chosen versions, such as `mysql = "8.4"`. Set by `zez use`.
     pub versions: BTreeMap<String, String>,
+    /// Choices for one site, keyed by its folder name in `www/`.
+    pub sites: BTreeMap<String, SiteSettings>,
+}
+
+#[derive(Serialize, Deserialize, Default)]
+#[serde(default, deny_unknown_fields)]
+pub struct SiteSettings {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub php: Option<String>,
 }
 
 impl Layout {
