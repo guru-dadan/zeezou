@@ -17,11 +17,15 @@ pub struct Ports {
     pub http: u16,
     pub php: u16,
     pub mysql: u16,
+    /// Mailpit receives mail here.
+    pub smtp: u16,
+    /// Mailpit's web page.
+    pub mail: u16,
 }
 
 impl Default for Ports {
     fn default() -> Self {
-        Ports { http: 8080, php: 9000, mysql: 3306 }
+        Ports { http: 8080, php: 9000, mysql: 3306, smtp: 1025, mail: 8025 }
     }
 }
 

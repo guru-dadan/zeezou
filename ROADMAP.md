@@ -69,7 +69,7 @@ Sites:
 - [ ] Per-site MySQL version in `zeezou.toml` (the PHP version already works)
 - [ ] Move databases to another MySQL series by export and import
 - [x] Unlimited local sites at `name.localhost:8080`
-- [ ] Mailpit package, with PHP email routed to it automatically
+- [x] Mailpit package, with PHP email routed to it automatically
 - [ ] Package updates that leave `data/` alone
 - [ ] Database backup before a MySQL update
 

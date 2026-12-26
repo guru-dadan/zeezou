@@ -26,6 +26,9 @@ pub struct State {
     pub phase: Phase,
     #[serde(default)]
     pub error: String,
+    /// Mailpit's web page, empty when Mailpit is not installed.
+    #[serde(default)]
+    pub mail_url: String,
     #[serde(default)]
     pub sites: Vec<SiteState>,
     #[serde(default)]
@@ -309,6 +312,25 @@ fn start_services(
     let _ = fs::remove_file(init);
     let _ = fs::remove_file(marker);
 
+    if let Some(app) = &plan.mailpit {
+        let data = layout.data().join("mailpit");
+        fs::create_dir_all(&data)?;
+        let mut mailpit = services::command(&app.dir.join("mailpit.exe"), layout);
+        mailpit
+            .args(["--smtp", &format!("127.0.0.1:{}", ports.smtp)])
+            .args(["--listen", &format!("127.0.0.1:{}", ports.mail)])
+            .arg("--database")
+            .arg(data.join("mailpit.db"))
+            .arg("--log-file")
+            .arg(layout.logs().join("mailpit.log"))
+            // Mailpit otherwise asks GitHub about new versions.
+            .env("MP_DISABLE_VERSION_CHECK", "true");
+        launch(job, running, state, "Mailpit", &app.version, ports.mail, "mailpit.log", mailpit)?;
+        let service = running.last_mut().context("Mailpit was not started")?;
+        wait_listening(job, service, ports.smtp, "mailpit.log")?;
+        state.mail_url = format!("http://127.0.0.1:{}", ports.mail);
+    }
+
     for (app, &port) in plan.php.iter().zip(&ports.php) {
         let mut php = services::command(&app.dir.join("php-cgi.exe"), layout);
         php.arg("-c")
@@ -366,7 +388,7 @@ fn shut_down(layout: &Layout, plan: &Plan, running: &mut [Running]) {
                 .arg("shutdown")
                 .status()
                 .is_ok_and(|s| s.success()),
-            // php-cgi has no shutdown command. Its workers exit with it.
+            // Mailpit and php-cgi have no shutdown command, so they are simply ended.
             _ => false,
         };
         let deadline = Instant::now() + Duration::from_secs(if asked { 30 } else { 0 });
@@ -374,7 +396,7 @@ fn shut_down(layout: &Layout, plan: &Plan, running: &mut [Running]) {
             sleep(Duration::from_millis(100));
         }
         if matches!(service.child.try_wait(), Ok(None)) {
-            if service.name != "PHP" {
+            if !matches!(service.name, "PHP" | "Mailpit") {
                 eprintln!("{} did not shut down cleanly and was ended.", service.name);
             }
             let _ = service.child.kill();

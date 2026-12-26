@@ -21,6 +21,8 @@ pub struct App {
 pub struct Plan {
     pub mysql: App,
     pub nginx: App,
+    /// Optional: nothing catches mail when it is not installed.
+    pub mailpit: Option<App>,
     /// Each PHP version in use once. The default version is first.
     pub php: Vec<App>,
     pub sites: Vec<Site>,
@@ -39,6 +41,8 @@ pub struct Site {
 pub struct Ports {
     pub http: u16,
     pub mysql: u16,
+    pub smtp: u16,
+    pub mail: u16,
     pub php: Vec<u16>,
 }
 
@@ -47,7 +51,8 @@ fn program(name: &str) -> Result<&'static str> {
         "mysql" => Ok("bin/mysqld.exe"),
         "php" => Ok("php-cgi.exe"),
         "nginx" => Ok("nginx.exe"),
-        _ => bail!("unknown service '{name}'. Use mysql, php, or nginx."),
+        "mailpit" => Ok("mailpit.exe"),
+        _ => bail!("unknown service '{name}'. Use mysql, php, nginx, or mailpit."),
     }
 }
 
@@ -136,7 +141,9 @@ pub fn plan(layout: &Layout) -> Result<Plan> {
         let root = if public.join("index.php").is_file() { public } else { dir };
         sites.push(Site { name, root, php: index });
     }
-    Ok(Plan { mysql: pick("mysql")?, nginx: pick("nginx")?, php, sites, skipped })
+    let has_mailpit = settings.versions.contains_key("mailpit") || !installed(layout, "mailpit")?.is_empty();
+    let mailpit = has_mailpit.then(|| pick("mailpit")).transpose()?;
+    Ok(Plan { mysql: pick("mysql")?, nginx: pick("nginx")?, mailpit, php, sites, skipped })
 }
 
 /// `zez use name@version`, for everything or for one site. `default` removes the choice.
@@ -178,15 +185,17 @@ pub fn use_version(layout: &Layout, name: &str, wanted: &str, site: Option<&str>
 
 /// Gives each PHP version its own port, counting up from the one in `zeezou.toml`.
 pub fn ports(base: &crate::layout::Ports, php_versions: usize) -> Result<Ports> {
-    if base.http == base.php || base.http == base.mysql || base.php == base.mysql {
-        bail!("The http, php, and mysql ports in zeezou.toml must be different.");
+    let mut all = [base.http, base.php, base.mysql, base.smtp, base.mail];
+    all.sort();
+    if all.windows(2).any(|pair| pair[0] == pair[1]) {
+        bail!("The ports in zeezou.toml must all be different.");
     }
-    let php: Vec<u16> =
-        (base.php..=u16::MAX).filter(|p| *p != base.http && *p != base.mysql).take(php_versions).collect();
+    let taken = [base.http, base.mysql, base.smtp, base.mail];
+    let php: Vec<u16> = (base.php..=u16::MAX).filter(|p| !taken.contains(p)).take(php_versions).collect();
     if php.len() < php_versions {
         bail!("Not enough ports above {} for PHP.", base.php);
     }
-    Ok(Ports { http: base.http, mysql: base.mysql, php })
+    Ok(Ports { http: base.http, mysql: base.mysql, smtp: base.smtp, mail: base.mail, php })
 }
 
 /// PHP and MySQL need the Visual C++ runtime, from Windows or from their own folder.
@@ -220,6 +229,10 @@ pub fn check_runtime(plan: &Plan) -> Result<()> {
 pub fn check_ports(plan: &Plan, ports: &Ports) -> Result<()> {
     let listening = win::listeners();
     let mut needed = vec![("Nginx".to_string(), ports.http), ("MySQL".to_string(), ports.mysql)];
+    if plan.mailpit.is_some() {
+        needed.push(("Mailpit SMTP".into(), ports.smtp));
+        needed.push(("Mailpit web page".into(), ports.mail));
+    }
     needed.extend(plan.php.iter().zip(&ports.php).map(|(app, port)| (format!("PHP {}", app.version), *port)));
     let busy: Vec<String> = needed
         .into_iter()
@@ -252,6 +265,10 @@ pub fn write_configs(layout: &Layout, plan: &Plan, ports: &Ports) -> Result<()> 
         }
         ini +=
             &format!("display_errors=On\nlog_errors=On\nerror_log=\"{}\"\n", slashes(&layout.logs().join("php.log")));
+        // PHP's mail() on Windows speaks SMTP, so point it at Mailpit.
+        if plan.mailpit.is_some() {
+            ini += &format!("SMTP=127.0.0.1\nsmtp_port={}\nsendmail_from=php@zeezou.localhost\n", ports.smtp);
+        }
         fs::write(php_ini(layout, &app.version), ini)?;
     }
 
@@ -345,9 +362,9 @@ mod tests {
 
     #[test]
     fn php_ports_skip_the_other_services() {
-        let base = Ports { http: 9001, php: 9000, mysql: 9002 };
+        let base = Ports { http: 9001, php: 9000, mysql: 9002, ..Ports::default() };
         assert_eq!(ports(&base, 3).unwrap().php, [9000, 9003, 9004]);
-        assert!(ports(&Ports { http: 80, php: 80, mysql: 3306 }, 1).is_err());
+        assert!(ports(&Ports { http: 80, php: 80, ..Ports::default() }, 1).is_err());
     }
 
     #[test]

@@ -31,13 +31,13 @@ enum Command {
     },
     /// Choose the version to run, for example: zez use mysql@9.7
     Use {
-        /// name@version, where name is mysql, php, or nginx. Use @default to undo a choice.
+        /// name@version, where name is mysql, php, nginx, or mailpit. Use @default to undo a choice.
         package: String,
         /// Choose the PHP version of one site only
         #[arg(long)]
         site: Option<String>,
     },
-    /// Start MySQL, PHP, and Nginx in the background
+    /// Start MySQL, PHP, Nginx, and Mailpit in the background
     Start,
     /// Shut the services down
     Stop,
@@ -103,7 +103,7 @@ fn print_services(state: &daemon::State) {
     let listening = win::listeners();
     for s in &state.services {
         let status = if listening.iter().any(|(port, _)| *port == s.port) { "running" } else { "NOT RUNNING" };
-        println!("{:<6} {:<10} port {:<5} {status}", s.name, s.version, s.port);
+        println!("{:<7} {:<10} port {:<5} {status}", s.name, s.version, s.port);
     }
 }
 
@@ -114,6 +114,9 @@ fn print_sites(state: &daemon::State) {
         for site in &state.sites {
             println!("  {:<width$}  PHP {}", site.url, site.php);
         }
+    }
+    if !state.mail_url.is_empty() {
+        println!("\nCaught email: {}", state.mail_url);
     }
     if !state.skipped.is_empty() {
         println!("\nNot served (use only a-z, 0-9, and - in folder names): {}", state.skipped.join(", "));
