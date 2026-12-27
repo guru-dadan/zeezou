@@ -45,6 +45,8 @@ pub struct Settings {
 pub struct SiteSettings {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub php: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mysql: Option<String>,
 }
 
 impl Layout {
@@ -83,6 +85,25 @@ impl Layout {
 
     pub fn mysql_client(&self, series: &str) -> PathBuf {
         self.config().join(format!("mysql-client-{series}.ini"))
+    }
+
+    pub fn mysql_config(&self, series: &str) -> PathBuf {
+        self.config().join(format!("my-{series}.ini"))
+    }
+
+    /// Which MySQL version last opened the data folder of a series.
+    pub fn mysql_version_record(&self, series: &str) -> PathBuf {
+        self.run().join(format!("mysql-{series}.version"))
+    }
+
+    /// Copies of MySQL data, made before another version opens it.
+    pub fn backups(&self) -> PathBuf {
+        self.data().join("backups")
+    }
+
+    /// Database dumps made by `zez db export`.
+    pub fn exports(&self) -> PathBuf {
+        self.data().join("exports")
     }
 
     pub fn apps(&self) -> PathBuf {

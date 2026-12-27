@@ -4,11 +4,16 @@
 compile_error!("zez supports Windows only for now. Linux is planned for v0.4.");
 
 mod daemon;
+mod db;
 mod install;
 mod layout;
 mod manifest;
+mod mysql;
 mod services;
+mod update;
 mod win;
+
+use std::path::PathBuf;
 
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
@@ -33,9 +38,22 @@ enum Command {
     Use {
         /// name@version, where name is mysql, php, nginx, or mailpit. Use @default to undo a choice.
         package: String,
-        /// Choose the PHP version of one site only
+        /// Choose the PHP or MySQL version of one site only
         #[arg(long)]
         site: Option<String>,
+    },
+    /// Install newer versions of the packages that are installed. Sites and data are never touched.
+    Update {
+        /// Only these packages: php, mysql, nginx, or mailpit
+        packages: Vec<String>,
+        /// Only list what would be installed
+        #[arg(long)]
+        check: bool,
+    },
+    /// Move databases between MySQL series with a SQL file
+    Db {
+        #[command(subcommand)]
+        command: DbCommand,
     },
     /// Start MySQL, PHP, Nginx, and Mailpit in the background
     Start,
@@ -45,6 +63,25 @@ enum Command {
     Status,
     #[command(hide = true)]
     Daemon,
+}
+
+#[derive(Subcommand)]
+enum DbCommand {
+    /// Save your databases of one MySQL series to a SQL file. Users and passwords are not included.
+    Export {
+        /// Where to write it. By default a new file in data/exports/
+        file: Option<PathBuf>,
+        /// The MySQL series, such as 8.4. By default the one that is in use
+        #[arg(long)]
+        series: Option<String>,
+    },
+    /// Load a SQL file into one MySQL series. A table that exists is never replaced.
+    Import {
+        file: PathBuf,
+        /// The MySQL series, such as 9.7. By default the one that is in use
+        #[arg(long)]
+        series: Option<String>,
+    },
 }
 
 fn main() {
@@ -74,11 +111,20 @@ fn run(command: Command) -> Result<()> {
                 println!("Run zez stop, then zez start, to apply it.");
             }
         }
+        Command::Update { packages, check } => update::update(&layout, &packages, check)?,
+        Command::Db { command } => match command {
+            DbCommand::Export { file, series } => {
+                db::export(&layout, series.as_deref(), file)?;
+            }
+            DbCommand::Import { file, series } => db::import(&layout, &file, series.as_deref())?,
+        },
         Command::Start => {
             let state = daemon::start(&layout)?;
             print_services(&state);
             print_sites(&state);
-            println!("MySQL password: see {}", state.mysql_client);
+            for s in state.services.iter().filter(|s| !s.password_file.is_empty()) {
+                println!("MySQL {} password: see {}", s.version, s.password_file);
+            }
         }
         Command::Stop => {
             if daemon::stop(&layout)? {
@@ -112,8 +158,11 @@ fn print_sites(state: &daemon::State) {
         println!("\nSites:");
         let width = state.sites.iter().map(|s| s.url.len()).max().unwrap_or(0);
         for site in &state.sites {
-            println!("  {:<width$}  PHP {}", site.url, site.php);
+            println!("  {:<width$}  PHP {}  MySQL {}", site.url, site.php, site.mysql);
         }
+    }
+    for note in &state.notes {
+        println!("\n{note}");
     }
     if !state.mail_url.is_empty() {
         println!("\nCaught email: {}", state.mail_url);

@@ -12,7 +12,10 @@ use crate::layout::Layout;
 use crate::manifest::{self, Manifest};
 
 pub fn install(layout: &Layout, spec: &str) -> Result<()> {
-    let m = manifest::find(&layout.packages(), spec)?;
+    install_manifest(layout, &manifest::find(&layout.packages(), spec)?)
+}
+
+pub fn install_manifest(layout: &Layout, m: &Manifest) -> Result<()> {
     let target = layout.apps().join(&m.name).join(&m.version);
     if target.exists() {
         println!("{} {} is already installed.", m.name, m.version);
@@ -22,7 +25,7 @@ pub fn install(layout: &Layout, spec: &str) -> Result<()> {
     fs::create_dir_all(&downloads)?;
     let archive = downloads.join(format!("{}-{}.zip", m.name, m.version));
     println!("Downloading {} {}...", m.name, m.version);
-    download(&m, &archive)?;
+    download(m, &archive)?;
 
     // Extract beside the target and rename at the end, so a failure leaves no half package.
     let partial = target.with_file_name(format!("{}.partial", m.version));

@@ -66,13 +66,13 @@ Sites:
 - [x] `zez use php@8.3` to change the default version
 - [x] A different PHP version for each site
 - [x] `zez use mysql@9.7` to change the MySQL series, each with its own data folder
-- [ ] Two MySQL series running at once, on different ports, chosen per site
-- [ ] Per-site MySQL version in `zeezou.toml` (the PHP version already works)
-- [ ] Move databases to another MySQL series by export and import
+- [x] Two MySQL series running at once, on different ports, chosen per site
+- [x] Per-site MySQL version in `zeezou.toml`, handed to PHP as `ZEZ_MYSQL_PORT`
+- [x] Move databases to another MySQL series by export and import
 - [x] Unlimited local sites at `name.localhost:8080`
 - [x] Mailpit package, with PHP email routed to it automatically
-- [ ] Package updates that leave `data/` alone
-- [ ] Database backup before a MySQL update
+- [x] Package updates that leave `data/` alone
+- [x] Database backup before a MySQL update
 
 **Done when:** two sites on different PHP versions run at the same time.
 

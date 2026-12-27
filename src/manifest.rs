@@ -52,14 +52,17 @@ pub fn series(version: &str) -> String {
     version.split('.').take(2).collect::<Vec<_>>().join(".")
 }
 
-/// The newest manifest in `dir` for this computer that matches `name` or `name@version`.
-pub fn find(dir: &Path, spec: &str) -> Result<Manifest> {
-    let (name, wanted) = match spec.split_once('@') {
-        Some((n, v)) => (n, Some(v)),
-        None => (spec, None),
-    };
+/// Which versions replace each other. MySQL and PHP update inside a series, such as `8.4`,
+/// because a new series is a different product with its own data. Mailpit updates inside a major version.
+pub fn update_scope(name: &str, version: &str) -> String {
+    let parts = if name == "mailpit" { 1 } else { 2 };
+    version.split('.').take(parts).collect::<Vec<_>>().join(".")
+}
+
+/// Every manifest in `dir` that is for this computer.
+pub fn list(dir: &Path) -> Result<Vec<Manifest>> {
     let entries = std::fs::read_dir(dir).with_context(|| format!("no package folder at {}", dir.display()))?;
-    let mut best: Option<Manifest> = None;
+    let mut found = Vec::new();
     for entry in entries {
         let path = entry?.path();
         if path.extension().is_none_or(|e| e != "toml") {
@@ -67,17 +70,24 @@ pub fn find(dir: &Path, spec: &str) -> Result<Manifest> {
         }
         let m = Manifest::parse(&std::fs::read_to_string(&path)?)
             .with_context(|| format!("bad manifest {}", path.display()))?;
-        if m.name != name || m.os != std::env::consts::OS || m.arch != std::env::consts::ARCH {
-            continue;
-        }
-        if wanted.is_some_and(|w| !version_matches(&m.version, w)) {
-            continue;
-        }
-        if best.as_ref().is_none_or(|b| version_key(&m.version) > version_key(&b.version)) {
-            best = Some(m);
+        if m.os == std::env::consts::OS && m.arch == std::env::consts::ARCH {
+            found.push(m);
         }
     }
-    best.with_context(|| format!("no package matches '{spec}'"))
+    Ok(found)
+}
+
+/// The newest manifest in `dir` for this computer that matches `name` or `name@version`.
+pub fn find(dir: &Path, spec: &str) -> Result<Manifest> {
+    let (name, wanted) = match spec.split_once('@') {
+        Some((n, v)) => (n, Some(v)),
+        None => (spec, None),
+    };
+    list(dir)?
+        .into_iter()
+        .filter(|m| m.name == name && wanted.is_none_or(|w| version_matches(&m.version, w)))
+        .max_by_key(|m| version_key(&m.version))
+        .with_context(|| format!("no package matches '{spec}'"))
 }
 
 #[cfg(test)]
@@ -90,6 +100,9 @@ mod tests {
         assert!(!version_matches("8.40.1", "8.4"));
         assert!(version_key("8.10.0") > version_key("8.9.9"));
         assert_eq!(series("9.7.4.1"), "9.7");
+        assert_eq!(update_scope("mysql", "8.4.13"), "8.4");
+        assert_eq!(update_scope("php", "8.5.14"), "8.5");
+        assert_eq!(update_scope("mailpit", "1.35.1"), "1");
     }
 
     #[test]

@@ -4,10 +4,8 @@
 //! and a `stop` file asks it to shut down. No network port is opened for control.
 
 use std::fs::{self, File, OpenOptions};
-use std::io::Write;
 use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::process::CommandExt;
-use std::path::PathBuf;
 use std::process::{Child, Stdio};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
@@ -16,8 +14,9 @@ use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use windows_sys::Win32::System::Threading::{CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW};
 
-use crate::layout::{Layout, slashes};
+use crate::layout::Layout;
 use crate::manifest::series;
+use crate::mysql;
 use crate::services::{self, Plan, Ports};
 use crate::win::{self, Job};
 
@@ -33,9 +32,9 @@ pub struct State {
     pub sites: Vec<SiteState>,
     #[serde(default)]
     pub skipped: Vec<String>,
-    /// The file that holds the MySQL password.
+    /// Things that were done for the user, such as a backup.
     #[serde(default)]
-    pub mysql_client: String,
+    pub notes: Vec<String>,
     #[serde(default)]
     pub services: Vec<ServiceState>,
 }
@@ -53,6 +52,7 @@ pub enum Phase {
 pub struct SiteState {
     pub url: String,
     pub php: String,
+    pub mysql: String,
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -60,6 +60,9 @@ pub struct ServiceState {
     pub name: String,
     pub version: String,
     pub port: u16,
+    /// For MySQL: the file that holds the root password.
+    #[serde(default)]
+    pub password_file: String,
 }
 
 /// Only one holder at a time: the file is opened without sharing.
@@ -96,7 +99,8 @@ pub fn start(layout: &Layout) -> Result<State> {
     }
     let plan = services::plan(layout)?;
     services::check_runtime(&plan)?;
-    services::check_ports(&plan, &services::ports(&layout.settings()?.ports, plan.php.len())?)?;
+    let ports = services::ports(&layout.settings()?.ports, plan.php.len(), plan.mysql.len())?;
+    services::check_ports(&plan, &ports)?;
     let _ = fs::remove_file(layout.run().join("state.toml"));
     let _ = fs::remove_file(layout.run().join("stop"));
 
@@ -149,8 +153,18 @@ pub fn stop(layout: &Layout) -> Result<bool> {
     Ok(true)
 }
 
+#[derive(Clone, Copy)]
+enum Kind {
+    /// Position in `Plan::mysql`.
+    Mysql(usize),
+    Php,
+    Nginx,
+    Mailpit,
+}
+
 struct Running {
-    name: &'static str,
+    kind: Kind,
+    name: String,
     child: Child,
 }
 
@@ -159,7 +173,7 @@ pub fn run(layout: &Layout) -> Result<()> {
     let _lock = try_lock(layout).context("another zez is already running")?;
     let job = Job::enclose_self()?;
     let plan = services::plan(layout)?;
-    let ports = services::ports(&layout.settings()?.ports, plan.php.len())?;
+    let ports = services::ports(&layout.settings()?.ports, plan.php.len(), plan.mysql.len())?;
     let mut running = Vec::new();
     let mut state = State::default();
     write_state(layout, &state)?;
@@ -205,69 +219,37 @@ fn wait_listening(job: &Job, service: &mut Running, port: u16, log: &str) -> Res
     }
 }
 
-/// On the first run a query must succeed, which proves that the password was set.
-/// Later only an answer is needed, because the owner may have changed the password.
-fn wait_mysql_ready(layout: &Layout, plan: &Plan, running: &mut [Running], first_run: bool) -> Result<()> {
-    let client = layout.mysql_client(&series(&plan.mysql.version));
-    let defaults = format!("--defaults-file={}", slashes(&client));
-    let deadline = Instant::now() + Duration::from_secs(90);
-    loop {
-        let mut probe = if first_run {
-            let mut c = services::command(&plan.mysql.dir.join("bin/mysql.exe"), layout);
-            c.arg(&defaults).args(["-e", "SELECT 1"]);
-            c
-        } else {
-            let mut c = services::command(&plan.mysql.dir.join("bin/mysqladmin.exe"), layout);
-            c.arg(&defaults).arg("ping");
-            c
-        };
-        if probe.status()?.success() {
-            return Ok(());
-        }
-        if let Some(mysql) = running.last_mut()
-            && let Some(status) = mysql.child.try_wait()?
-        {
-            bail!("MySQL stopped while starting ({status}). See logs/mysql.log");
-        }
-        if Instant::now() > deadline {
-            bail!("MySQL did not become ready. See logs/mysql.log");
-        }
-        sleep(Duration::from_millis(300));
+/// Starts the MySQL of one series and waits until it answers.
+fn start_mysql(
+    layout: &Layout,
+    plan: &Plan,
+    index: usize,
+    ports: &Ports,
+    job: &Job,
+    running: &mut Vec<Running>,
+    state: &mut State,
+) -> Result<()> {
+    let (app, port) = (&plan.mysql[index], ports.mysql[index]);
+    let log = mysql::log_name(&series(&app.version));
+    let started = mysql::start(layout, app, port)?;
+    if let Some(backup) = &started.backup {
+        eprintln!("{}", backup.describe());
+        state.notes.push(backup.describe());
     }
-}
-
-fn random_password() -> Result<String> {
-    let mut bytes = [0u8; 16];
-    getrandom::fill(&mut bytes).map_err(|e| anyhow::anyhow!("cannot create a password: {e}"))?;
-    Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
-}
-
-fn needs_password(layout: &Layout, series: &str) -> PathBuf {
-    layout.run().join(format!("mysql-{series}-needs-password"))
-}
-
-/// Creates the data folder on the first run. An existing folder is never touched.
-fn prepare_mysql(layout: &Layout, plan: &Plan) -> Result<()> {
-    let series = series(&plan.mysql.version);
-    let data = layout.mysql_data(&series);
-    if data.exists() {
-        return Ok(());
-    }
-    // Initialize elsewhere first, so an interrupted run leaves no half data folder.
-    let fresh = layout.data().join(format!("mysql-{series}.init"));
-    if fresh.exists() {
-        fs::remove_dir_all(&fresh)?;
-    }
-    let status = services::command(&plan.mysql.dir.join("bin/mysqld.exe"), layout)
-        .arg(format!("--defaults-file={}", slashes(&layout.config().join("my.ini"))))
-        .arg("--initialize-insecure")
-        .arg(format!("--datadir={}", slashes(&fresh)))
-        .status()?;
-    if !status.success() {
-        bail!("MySQL could not create its data folder ({status}). See logs/mysql.log");
-    }
-    fs::write(needs_password(layout, &series), "")?;
-    fs::rename(fresh, data)?;
+    running.push(Running { kind: Kind::Mysql(index), name: "MySQL".into(), child: started.child });
+    let service = running.last_mut().context("MySQL was not started")?;
+    // MySQL opens its port before it has run the init file, so wait for a real answer too.
+    let ready = wait_listening(job, service, port, &log)
+        .and_then(|()| mysql::wait_ready(layout, app, &mut service.child, started.first_run));
+    mysql::discard_init_file(layout, app);
+    ready?;
+    mysql::finish(layout, app)?;
+    state.services.push(ServiceState {
+        name: "MySQL".into(),
+        version: app.version.clone(),
+        port,
+        password_file: layout.mysql_client(&series(&app.version)).display().to_string(),
+    });
     Ok(())
 }
 
@@ -286,31 +268,10 @@ fn start_services(
     note("ports are free");
     services::write_configs(layout, plan, ports)?;
 
-    prepare_mysql(layout, plan)?;
-    note("configs and data folder ready");
-    let series = series(&plan.mysql.version);
-    let marker = needs_password(layout, &series);
-    let client = layout.mysql_client(&series);
-    state.mysql_client = client.display().to_string();
-    let init = layout.run().join("init.sql");
-    let first_run = marker.exists();
-    let mut mysqld = services::command(&plan.mysql.dir.join("bin/mysqld.exe"), layout);
-    mysqld.arg(format!("--defaults-file={}", slashes(&layout.config().join("my.ini"))));
-    if first_run {
-        let password = random_password()?;
-        File::create(&client)?.write_all(
-            format!("[client]\nuser=root\npassword={password}\nhost=127.0.0.1\nport={}\n", ports.mysql).as_bytes(),
-        )?;
-        fs::write(&init, format!("ALTER USER 'root'@'localhost' IDENTIFIED BY '{password}';\n"))?;
-        mysqld.arg(format!("--init-file={}", slashes(&init)));
+    for index in 0..plan.mysql.len() {
+        start_mysql(layout, plan, index, ports, job, running, state)?;
+        note(&format!("MySQL {} ready", plan.mysql[index].version));
     }
-    launch(job, running, state, "MySQL", &plan.mysql.version, ports.mysql, "mysql.log", mysqld)?;
-    // MySQL opens its port before it has run the init file, so wait for a real answer.
-    note("MySQL port open");
-    wait_mysql_ready(layout, plan, running, first_run)?;
-    note("MySQL ready");
-    let _ = fs::remove_file(init);
-    let _ = fs::remove_file(marker);
 
     if let Some(app) = &plan.mailpit {
         let data = layout.data().join("mailpit");
@@ -328,7 +289,7 @@ fn start_services(
             // Refuse other Host names, so that a web page cannot read the mail by DNS rebinding.
             // Versions of Mailpit without this setting ignore it.
             .env("MP_ALLOWED_HOSTS", "127.0.0.1,localhost");
-        launch(job, running, state, "Mailpit", &app.version, ports.mail, "mailpit.log", mailpit)?;
+        launch(job, running, state, Kind::Mailpit, "Mailpit", &app.version, ports.mail, "mailpit.log", mailpit)?;
         let service = running.last_mut().context("Mailpit was not started")?;
         wait_listening(job, service, ports.smtp, "mailpit.log")?;
         state.mail_url = format!("http://127.0.0.1:{}", ports.mail);
@@ -341,12 +302,12 @@ fn start_services(
             .args(["-b", &format!("127.0.0.1:{port}")])
             .env("PHP_FCGI_CHILDREN", "4")
             .env("PHP_FCGI_MAX_REQUESTS", "0");
-        launch(job, running, state, "PHP", &app.version, port, "php.log", php)?;
+        launch(job, running, state, Kind::Php, "PHP", &app.version, port, "php.log", php)?;
     }
 
     note("PHP ready");
     let nginx = services::nginx_command(layout, plan);
-    launch(job, running, state, "Nginx", &plan.nginx.version, ports.http, "nginx-error.log", nginx)?;
+    launch(job, running, state, Kind::Nginx, "Nginx", &plan.nginx.version, ports.http, "nginx-error.log", nginx)?;
     note("Nginx ready");
     state.sites = plan
         .sites
@@ -354,6 +315,7 @@ fn start_services(
         .map(|s| SiteState {
             url: format!("http://{}.localhost:{}", s.name, ports.http),
             php: plan.php[s.php].version.clone(),
+            mysql: plan.mysql[s.mysql].version.clone(),
         })
         .collect();
     state.skipped = plan.skipped.clone();
@@ -365,18 +327,24 @@ fn launch(
     job: &Job,
     running: &mut Vec<Running>,
     state: &mut State,
-    name: &'static str,
+    kind: Kind,
+    name: &str,
     version: &str,
     port: u16,
     log: &str,
     mut command: std::process::Command,
 ) -> Result<()> {
     let child = command.spawn().with_context(|| format!("cannot run {name}"))?;
-    let mut service = Running { name, child };
+    let mut service = Running { kind, name: name.into(), child };
     let ready = wait_listening(job, &mut service, port, log);
     running.push(service);
     ready?;
-    state.services.push(ServiceState { name: name.into(), version: version.into(), port });
+    state.services.push(ServiceState {
+        name: name.into(),
+        version: version.into(),
+        port,
+        password_file: String::new(),
+    });
     Ok(())
 }
 
@@ -384,22 +352,22 @@ fn launch(
 fn shut_down(layout: &Layout, plan: &Plan, running: &mut [Running]) {
     // Newest first: stop taking requests before the database goes away.
     for service in running.iter_mut().rev() {
-        let asked = match service.name {
-            "Nginx" => services::nginx_command(layout, plan).args(["-s", "quit"]).status().is_ok_and(|s| s.success()),
-            "MySQL" => services::command(&plan.mysql.dir.join("bin/mysqladmin.exe"), layout)
-                .arg(format!("--defaults-file={}", slashes(&layout.mysql_client(&series(&plan.mysql.version)))))
-                .arg("shutdown")
-                .status()
-                .is_ok_and(|s| s.success()),
+        let asked = match service.kind {
+            Kind::Nginx => {
+                services::nginx_command(layout, plan).args(["-s", "quit"]).status().is_ok_and(|s| s.success())
+            }
+            Kind::Mysql(index) => {
+                mysql::shutdown_command(layout, &plan.mysql[index]).status().is_ok_and(|s| s.success())
+            }
             // Mailpit and php-cgi have no shutdown command, so they are simply ended.
-            _ => false,
+            Kind::Php | Kind::Mailpit => false,
         };
         let deadline = Instant::now() + Duration::from_secs(if asked { 30 } else { 0 });
         while matches!(service.child.try_wait(), Ok(None)) && Instant::now() < deadline {
             sleep(Duration::from_millis(100));
         }
         if matches!(service.child.try_wait(), Ok(None)) {
-            if !matches!(service.name, "PHP" | "Mailpit") {
+            if !matches!(service.kind, Kind::Php | Kind::Mailpit) {
                 eprintln!("{} did not shut down cleanly and was ended.", service.name);
             }
             let _ = service.child.kill();

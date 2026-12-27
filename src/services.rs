@@ -12,6 +12,7 @@ use crate::layout::{Layout, slashes};
 use crate::manifest::{series, version_key, version_matches};
 use crate::win;
 
+#[derive(Clone)]
 pub struct App {
     pub version: String,
     pub dir: PathBuf,
@@ -19,7 +20,8 @@ pub struct App {
 
 /// What one start runs: the programs, and the sites they serve.
 pub struct Plan {
-    pub mysql: App,
+    /// Each MySQL series in use once, because a series has one data folder. The default is first.
+    pub mysql: Vec<App>,
     pub nginx: App,
     /// Optional: nothing catches mail when it is not installed.
     pub mailpit: Option<App>,
@@ -35,15 +37,17 @@ pub struct Site {
     pub root: PathBuf,
     /// Position in `Plan::php`.
     pub php: usize,
+    /// Position in `Plan::mysql`.
+    pub mysql: usize,
 }
 
-/// One `php-cgi` port for each PHP version.
+/// A `php-cgi` port for each PHP version, and a MySQL port for each MySQL series.
 pub struct Ports {
     pub http: u16,
-    pub mysql: u16,
     pub smtp: u16,
     pub mail: u16,
     pub php: Vec<u16>,
+    pub mysql: Vec<u16>,
 }
 
 fn program(name: &str) -> Result<&'static str> {
@@ -57,7 +61,7 @@ fn program(name: &str) -> Result<&'static str> {
 }
 
 /// Installed versions of a package, oldest first.
-fn installed(layout: &Layout, name: &str) -> Result<Vec<App>> {
+pub fn installed(layout: &Layout, name: &str) -> Result<Vec<App>> {
     let program = program(name)?;
     let mut found: Vec<App> = fs::read_dir(layout.apps().join(name))
         .into_iter()
@@ -79,7 +83,7 @@ fn choose(versions: &[&str], wanted: Option<&str>, has_data: impl Fn(&str) -> bo
     }
 }
 
-fn selected(layout: &Layout, name: &str, wanted: Option<&str>) -> Result<App> {
+pub fn selected(layout: &Layout, name: &str, wanted: Option<&str>) -> Result<App> {
     let mut found = installed(layout, name)?;
     let versions: Vec<&str> = found.iter().map(|a| a.version.as_str()).collect();
     // So that installing a newer MySQL does not switch away from the databases in use.
@@ -118,32 +122,67 @@ fn site_folders(layout: &Layout) -> Result<(Vec<String>, Vec<String>)> {
     Ok((names, skipped))
 }
 
+/// A series has one data folder, so it can run one version only.
+fn add_by_series(list: &mut Vec<App>, app: App) -> Result<()> {
+    let wanted = series(&app.version);
+    match list.iter().find(|a| series(&a.version) == wanted) {
+        Some(a) if a.version == app.version => {}
+        Some(a) => bail!(
+            "MySQL {} and {} are both series {wanted}. A series has one data folder, so only one version can run. Choose {wanted} for both.",
+            a.version,
+            app.version
+        ),
+        None => list.push(app),
+    }
+    Ok(())
+}
+
 pub fn plan(layout: &Layout) -> Result<Plan> {
     let settings = layout.settings()?;
     let pick = |name: &str| selected(layout, name, settings.versions.get(name).map(String::as_str));
     let mut php = vec![pick("php")?];
+    let mut mysql = vec![pick("mysql")?];
     let (names, skipped) = site_folders(layout)?;
-    let mut sites = Vec::new();
+    let mut chosen = Vec::new();
     for name in names {
-        let app = match settings.sites.get(&name).and_then(|s| s.php.as_deref()) {
+        let site = settings.sites.get(&name);
+        let php_app = match site.and_then(|s| s.php.as_deref()) {
             Some(wanted) => Some(selected(layout, "php", Some(wanted)).with_context(|| format!("site {name}"))?),
             None => None,
         };
-        let index = match app {
+        let php_index = match php_app {
             None => 0,
             Some(app) => php.iter().position(|p| p.version == app.version).unwrap_or_else(|| {
                 php.push(app);
                 php.len() - 1
             }),
         };
+        let mysql_app = match site.and_then(|s| s.mysql.as_deref()) {
+            Some(wanted) => {
+                let app = selected(layout, "mysql", Some(wanted)).with_context(|| format!("site {name}"))?;
+                add_by_series(&mut mysql, app.clone()).with_context(|| format!("site {name}"))?;
+                Some(app)
+            }
+            None => None,
+        };
         let dir = layout.www().join(&name);
         let public = dir.join("public");
         let root = if public.join("index.php").is_file() { public } else { dir };
-        sites.push(Site { name, root, php: index });
+        chosen.push((name, root, php_index, mysql_app));
     }
+    // The order of the other series does not depend on site names, so their ports stay put.
+    mysql[1..].sort_by_key(|a| version_key(&a.version));
+    let sites = chosen
+        .into_iter()
+        .map(|(name, root, php, app)| {
+            let mysql =
+                app.map_or(0, |app| mysql.iter().position(|a| series(&a.version) == series(&app.version)).unwrap_or(0));
+            Site { name, root, php, mysql }
+        })
+        .collect();
     let has_mailpit = settings.versions.contains_key("mailpit") || !installed(layout, "mailpit")?.is_empty();
     let mailpit = has_mailpit.then(|| pick("mailpit")).transpose()?;
-    Ok(Plan { mysql: pick("mysql")?, nginx: pick("nginx")?, mailpit, php, sites, skipped })
+    Ok(Plan { mysql, nginx: pick("nginx")?, mailpit, php, sites, skipped })
 }
 
 /// `zez use name@version`, for everything or for one site. `default` removes the choice.
@@ -154,19 +193,19 @@ pub fn use_version(layout: &Layout, name: &str, wanted: &str, site: Option<&str>
     let mut settings = layout.settings()?;
     match site {
         Some(site) => {
-            if name != "php" {
-                bail!("only PHP can be chosen per site. MySQL per site is not built yet.");
+            if !matches!(name, "php" | "mysql") {
+                bail!("only PHP and MySQL can be chosen per site.");
             }
             if !is_site_name(site) || !layout.www().join(site).is_dir() {
                 bail!("there is no site folder www/{site}");
             }
             let wanted_here = choice.or_else(|| settings.versions.get(name).map(String::as_str));
             let version = selected(layout, name, wanted_here)?.version;
-            match choice {
-                Some(c) => settings.sites.entry(site.into()).or_default().php = Some(c.into()),
-                None => {
-                    settings.sites.remove(site);
-                }
+            let entry = settings.sites.entry(site.into()).or_default();
+            let slot = if name == "php" { &mut entry.php } else { &mut entry.mysql };
+            *slot = choice.map(str::to_string);
+            if entry.php.is_none() && entry.mysql.is_none() {
+                settings.sites.remove(site);
             }
             layout.save_settings(&settings)?;
             Ok(version)
@@ -183,19 +222,27 @@ pub fn use_version(layout: &Layout, name: &str, wanted: &str, site: Option<&str>
     }
 }
 
-/// Gives each PHP version its own port, counting up from the one in `zeezou.toml`.
-pub fn ports(base: &crate::layout::Ports, php_versions: usize) -> Result<Ports> {
+/// Gives each PHP version and each extra MySQL series its own port, counting up from the ones in `zeezou.toml`.
+/// The default MySQL keeps the port of `zeezou.toml`.
+pub fn ports(base: &crate::layout::Ports, php_versions: usize, mysql_versions: usize) -> Result<Ports> {
     let mut all = [base.http, base.php, base.mysql, base.smtp, base.mail];
     all.sort();
     if all.windows(2).any(|pair| pair[0] == pair[1]) {
         bail!("The ports in zeezou.toml must all be different.");
     }
-    let taken = [base.http, base.mysql, base.smtp, base.mail];
-    let php: Vec<u16> = (base.php..=u16::MAX).filter(|p| !taken.contains(p)).take(php_versions).collect();
-    if php.len() < php_versions {
-        bail!("Not enough ports above {} for PHP.", base.php);
-    }
-    Ok(Ports { http: base.http, mysql: base.mysql, smtp: base.smtp, mail: base.mail, php })
+    let mut used = vec![base.http, base.mysql, base.smtp, base.mail];
+    let mut take = |from: u16, count: usize, what: &str| -> Result<Vec<u16>> {
+        let found: Vec<u16> = (from..=u16::MAX).filter(|port| !used.contains(port)).take(count).collect();
+        if found.len() < count {
+            bail!("Not enough ports above {from} for {what}.");
+        }
+        used.extend(&found);
+        Ok(found)
+    };
+    let php = take(base.php, php_versions, "PHP")?;
+    let mut mysql = vec![base.mysql];
+    mysql.extend(take(base.mysql.saturating_add(1), mysql_versions.saturating_sub(1), "MySQL")?);
+    Ok(Ports { http: base.http, smtp: base.smtp, mail: base.mail, php, mysql })
 }
 
 /// PHP and MySQL need the Visual C++ runtime, from Windows or from their own folder.
@@ -203,7 +250,8 @@ pub fn check_runtime(plan: &Plan) -> Result<()> {
     let system = PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into())).join("System32");
     let mut missing = Vec::new();
     let php = plan.php.iter().map(|app| ("PHP", app, app.dir.clone()));
-    for (name, app, dir) in php.chain([("MySQL", &plan.mysql, plan.mysql.dir.join("bin"))]) {
+    let mysql = plan.mysql.iter().map(|app| ("MySQL", app, app.dir.join("bin")));
+    for (name, app, dir) in php.chain(mysql) {
         let mut needed = vec!["vcruntime140.dll", "msvcp140.dll"];
         if name != "PHP" || version_key(&app.version) >= vec![8] {
             needed.push("vcruntime140_1.dll");
@@ -228,7 +276,8 @@ pub fn check_runtime(plan: &Plan) -> Result<()> {
 
 pub fn check_ports(plan: &Plan, ports: &Ports) -> Result<()> {
     let listening = win::listeners();
-    let mut needed = vec![("Nginx".to_string(), ports.http), ("MySQL".to_string(), ports.mysql)];
+    let mut needed = vec![("Nginx".to_string(), ports.http)];
+    needed.extend(plan.mysql.iter().zip(&ports.mysql).map(|(app, port)| (format!("MySQL {}", app.version), *port)));
     if plan.mailpit.is_some() {
         needed.push(("Mailpit SMTP".into(), ports.smtp));
         needed.push(("Mailpit web page".into(), ports.mail));
@@ -272,15 +321,6 @@ pub fn write_configs(layout: &Layout, plan: &Plan, ports: &Ports) -> Result<()> 
         fs::write(php_ini(layout, &app.version), ini)?;
     }
 
-    let my = format!(
-        "{note}[mysqld]\nbasedir=\"{}\"\ndatadir=\"{}\"\nport={}\nbind-address=127.0.0.1\nmysqlx=0\nlog-error=\"{}\"\n",
-        slashes(&plan.mysql.dir),
-        slashes(&layout.mysql_data(&series(&plan.mysql.version))),
-        ports.mysql,
-        slashes(&layout.logs().join("mysql.log")),
-    );
-    fs::write(layout.config().join("my.ini"), my)?;
-
     let nginx = slashes(&plan.nginx.dir);
     let mut conf = format!(
         r#"{note}worker_processes 1;
@@ -314,6 +354,10 @@ http {{
       try_files $uri =404;
       include "{nginx}/conf/fastcgi_params";
       fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;
+      # The MySQL that this site is set to use, as $_SERVER or getenv() in PHP.
+      fastcgi_param ZEZ_MYSQL_HOST 127.0.0.1;
+      fastcgi_param ZEZ_MYSQL_PORT {mysql_port};
+      fastcgi_param ZEZ_MYSQL_VERSION {mysql_version};
       fastcgi_pass 127.0.0.1:{php_port};
     }}
     location ~ /\. {{ deny all; }}
@@ -323,6 +367,8 @@ http {{
             name = site.name,
             root = slashes(&site.root),
             php_port = ports.php[site.php],
+            mysql_port = ports.mysql[site.mysql],
+            mysql_version = plan.mysql[site.mysql].version,
         );
     }
     conf += "}\n";
@@ -349,7 +395,7 @@ pub fn nginx_command(layout: &Layout, plan: &Plan) -> Command {
 
 #[cfg(test)]
 mod tests {
-    use super::{choose, is_site_name, ports};
+    use super::{App, add_by_series, choose, is_site_name, ports};
     use crate::layout::Ports;
 
     #[test]
@@ -363,8 +409,28 @@ mod tests {
     #[test]
     fn php_ports_skip_the_other_services() {
         let base = Ports { http: 9001, php: 9000, mysql: 9002, ..Ports::default() };
-        assert_eq!(ports(&base, 3).unwrap().php, [9000, 9003, 9004]);
-        assert!(ports(&Ports { http: 80, php: 80, ..Ports::default() }, 1).is_err());
+        assert_eq!(ports(&base, 3, 1).unwrap().php, [9000, 9003, 9004]);
+        assert!(ports(&Ports { http: 80, php: 80, ..Ports::default() }, 1, 1).is_err());
+    }
+
+    #[test]
+    fn the_default_mysql_keeps_its_port_and_the_others_follow() {
+        let base = Ports { http: 8080, php: 3307, mysql: 3306, ..Ports::default() };
+        let got = ports(&base, 2, 3).unwrap();
+        assert_eq!(got.php, [3307, 3308]);
+        assert_eq!(got.mysql, [3306, 3309, 3310]);
+        assert_eq!(ports(&Ports::default(), 1, 1).unwrap().mysql, [3306]);
+    }
+
+    #[test]
+    fn a_series_runs_one_version_only() {
+        let app = |v: &str| App { version: v.into(), dir: v.into() };
+        let mut list = vec![app("8.4.13")];
+        add_by_series(&mut list, app("8.4.13")).unwrap();
+        add_by_series(&mut list, app("9.7.4.1")).unwrap();
+        assert_eq!(list.len(), 2);
+        let err = add_by_series(&mut list, app("8.4.14")).unwrap_err().to_string();
+        assert!(err.contains("8.4.13") && err.contains("8.4.14") && err.contains("one data folder"), "{err}");
     }
 
     #[test]

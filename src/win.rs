@@ -106,6 +106,12 @@ pub fn listeners() -> Vec<(u16, u32)> {
         .collect()
 }
 
+/// The first port from `start` upward that nothing listens on and that is not in `avoid`.
+pub fn free_port(start: u16, avoid: &[u16]) -> Option<u16> {
+    let used: Vec<u16> = listeners().iter().map(|(port, _)| *port).collect();
+    (start..=u16::MAX).find(|port| !used.contains(port) && !avoid.contains(port))
+}
+
 /// Stops a background child from holding the caller's pipes open.
 pub fn keep_std_handles_private() {
     for handle in
@@ -117,6 +123,13 @@ pub fn keep_std_handles_private() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn finds_a_port_nobody_uses() {
+        let port = super::free_port(40000, &[40000]).unwrap();
+        assert!(port > 40000);
+        assert!(!super::listeners().iter().any(|(p, _)| *p == port));
+    }
+
     #[test]
     fn sees_own_listener() {
         let socket = std::net::TcpListener::bind("127.0.0.1:0").unwrap();

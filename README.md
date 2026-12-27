@@ -91,6 +91,14 @@ Email is caught by Mailpit, which is optional. Read it at `http://127.0.0.1:8025
 
 Each MySQL series has its own data folder, such as `data/mysql-9.7`, and its own root password in `config/mysql-client-9.7.ini`. Changing series never upgrades or moves your databases: a new series starts empty.
 
+Several series can run at once, and each site can use its own:
+
+```powershell
+.\target\release\zez.exe use mysql@9.7 --site shop
+```
+
+The site reads its MySQL port from `ZEZ_MYSQL_PORT` in PHP. To move databases to another series, use `zez db export` and `zez db import`. Before a different MySQL version opens a data folder, a copy of the data is saved in `data/backups/`. `zez update` installs newer versions of what is installed, and never touches your data. See [docs/mysql.md](docs/mysql.md).
+
 ## Planned packages
 
 Windows comes first, followed by Linux and macOS.
