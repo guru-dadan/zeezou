@@ -9,6 +9,7 @@ pub mod install;
 pub mod layout;
 pub mod manifest;
 pub mod mysql;
+pub mod selfupdate;
 pub mod services;
 pub mod update;
 pub mod win;

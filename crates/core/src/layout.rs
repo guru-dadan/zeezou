@@ -54,6 +54,10 @@ pub struct AppSettings {
     pub auto_start: bool,
     /// `en`, `id`, or empty for the language of Windows.
     pub language: String,
+    /// Ask GitHub for a newer version of Zeezou each time the app opens.
+    pub check_updates: bool,
+    /// Closing the window hides it in the tray, and Zeezou keeps running there.
+    pub close_to_tray: bool,
 }
 
 impl AppSettings {

@@ -8,12 +8,14 @@ use std::time::{Duration, Instant};
 use eframe::egui::{self, Align, Button, CentralPanel, Frame, Margin, Panel, RichText, ScrollArea, Stroke, Ui, vec2};
 use zeezou_core::layout::{Layout, Settings};
 use zeezou_core::manifest::Manifest;
+use zeezou_core::selfupdate::Latest;
 use zeezou_core::services;
 use zeezou_core::win;
 
-use crate::data::{self, Done, Job, Overview, PackageRow};
+use crate::data::{self, CheckResult, Done, Job, Overview, PackageRow};
 use crate::i18n::{self, t, tf};
 use crate::theme::{self, Palette};
+use crate::tray::{Command, Tray};
 use crate::{tree, views, widgets};
 
 #[derive(Clone, PartialEq, Eq)]
@@ -51,7 +53,21 @@ pub struct ZeezouApp {
     pub port_text: String,
     /// Windows opens the app at sign-in.
     pub sign_in: bool,
+    pub tray: Tray,
+    /// The window was hidden in the tray, and this is the app that runs there.
+    pub hidden: bool,
+    /// Set when the app is really to end, so that a request to close the window is not turned into hiding it.
+    pub quitting: bool,
+    /// A newer version of Zeezou that GitHub told about.
+    pub update: Option<Latest>,
+    /// The person closed the note about it, until the app opens again.
+    pub update_hidden: bool,
+    /// A check for a newer version is on its way.
+    pub checking: bool,
     auto_started: bool,
+    update_asked: bool,
+    check_tx: Sender<CheckResult>,
+    check_rx: Receiver<CheckResult>,
     refreshed: Instant,
     #[cfg(debug_assertions)]
     pub dev: crate::devshot::Dev,
@@ -60,11 +76,13 @@ pub struct ZeezouApp {
 }
 
 impl ZeezouApp {
-    pub fn new(cc: &eframe::CreationContext<'_>, layout: Layout) -> Self {
+    pub fn new(cc: &eframe::CreationContext<'_>, layout: Layout, guard: &win::Guard) -> Self {
         let (done_tx, done_rx) = channel();
+        let (check_tx, check_rx) = channel();
         let settings = layout.settings().unwrap_or_default();
         theme::apply(&cc.egui_ctx, &settings.app.theme);
         i18n::set(i18n::resolve(&settings.app.language, &win::system_language()));
+        let tray = Tray::new(&cc.egui_ctx, guard);
         let tree_open = ["", "apps", "apps/php", "www"].iter().map(|p| layout.root.join(p)).collect();
         let mut app = ZeezouApp {
             overview: Overview::default(),
@@ -79,7 +97,16 @@ impl ZeezouApp {
             new_site: String::new(),
             port_text: String::new(),
             sign_in: false,
+            tray,
+            hidden: false,
+            quitting: false,
+            update: None,
+            update_hidden: false,
+            checking: false,
             auto_started: false,
+            update_asked: false,
+            check_tx,
+            check_rx,
             refreshed: Instant::now(),
             #[cfg(debug_assertions)]
             dev: crate::devshot::Dev::from_env(),
@@ -122,6 +149,89 @@ impl ZeezouApp {
         if let Err(e) = self.layout.save_settings(&self.settings) {
             self.say(false, format!("{e:#}"));
         }
+    }
+
+    pub fn set_check_updates(&mut self, on: bool) {
+        self.settings.app.check_updates = on;
+        if let Err(e) = self.layout.save_settings(&self.settings) {
+            self.say(false, format!("{e:#}"));
+        }
+    }
+
+    /// Asks GitHub whether a newer version exists. `manual` shows every answer.
+    pub fn check_updates(&mut self, ctx: &egui::Context, manual: bool) {
+        if self.checking {
+            return;
+        }
+        self.checking = true;
+        data::spawn_check(ctx, manual, &self.check_tx);
+    }
+
+    fn poll_check(&mut self) {
+        while let Ok(result) = self.check_rx.try_recv() {
+            self.checking = false;
+            match result.outcome {
+                Ok(Some(latest)) => {
+                    // The note at the top of the page says it, and stays until it is closed.
+                    self.update_hidden = false;
+                    self.update = Some(latest);
+                }
+                Ok(None) if result.manual => self.say(true, t("You have the latest version.")),
+                Err(e) if result.manual => self.say(false, tf("Could not check for updates: {}", &[&e])),
+                // A check that nobody asked for says nothing when it finds nothing or fails.
+                _ => {}
+            }
+        }
+    }
+
+    pub fn set_close_to_tray(&mut self, on: bool) {
+        self.settings.app.close_to_tray = on;
+        if let Err(e) = self.layout.save_settings(&self.settings) {
+            self.say(false, format!("{e:#}"));
+        }
+    }
+
+    /// Brings the window back from the tray, or from the taskbar.
+    pub fn show_window(&mut self, ctx: &egui::Context) {
+        self.hidden = false;
+        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+    }
+
+    /// Hides the window. The app, the icon, and the services stay.
+    pub fn hide_to_tray(&mut self, ctx: &egui::Context) {
+        self.hidden = true;
+        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+    }
+
+    /// Ends the app for real. The services keep running, as when the window is closed.
+    pub fn quit(&mut self, ctx: &egui::Context) {
+        self.quitting = true;
+        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+    }
+
+    pub fn tray_command(&mut self, ctx: &egui::Context, command: Command) {
+        match command {
+            Command::Open => self.show_window(ctx),
+            Command::StartAll if self.busy.is_none() => self.start(ctx),
+            Command::StopAll if self.busy.is_none() => self.stop(ctx),
+            Command::StartAll | Command::StopAll => {}
+            Command::Quit => self.quit(ctx),
+        }
+    }
+
+    /// What the tray asked, and the close button of the window.
+    fn poll_tray(&mut self, ctx: &egui::Context) {
+        for command in self.tray.commands() {
+            self.tray_command(ctx, command);
+        }
+        let close_asked = ctx.input(|i| i.viewport().close_requested());
+        if close_asked && !self.quitting && self.settings.app.close_to_tray && self.tray.active() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.hide_to_tray(ctx);
+        }
+        self.tray.show(self.overview.running_count(), self.overview.services.len(), self.overview.starting);
     }
 
     pub fn set_language(&mut self, setting: &str) {
@@ -335,6 +445,15 @@ impl ZeezouApp {
 impl eframe::App for ZeezouApp {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         self.poll();
+        self.poll_check();
+        self.poll_tray(ui.ctx());
+        // With the setting on, the app asks once, when it opens, whether a newer version exists.
+        if !self.update_asked {
+            self.update_asked = true;
+            if self.settings.app.check_updates {
+                self.check_updates(ui.ctx(), false);
+            }
+        }
         // With the setting on, opening the app starts the services, once.
         if !self.auto_started {
             self.auto_started = true;
@@ -355,6 +474,7 @@ impl eframe::App for ZeezouApp {
         CentralPanel::default().frame(Frame::new().fill(p.page).inner_margin(Margin::symmetric(32, 24))).show(
             ui,
             |ui| {
+                views::update_note(self, ui, p);
                 if let Some(banner) = &self.banner {
                     let (fill, color) =
                         if banner.ok { (p.note, p.note_text) } else { (theme::ERROR_BG, egui::Color32::WHITE) };

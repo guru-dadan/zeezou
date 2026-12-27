@@ -213,6 +213,9 @@ const INDONESIAN: &[(&str, &str)] = &[
     ("Dark", "Gelap"),
     ("Open Zeezou when the computer starts", "Buka Zeezou saat komputer menyala"),
     ("Start services when Zeezou opens", "Jalankan layanan saat Zeezou dibuka"),
+    ("Keep Zeezou in the tray when the window is closed", "Biarkan Zeezou di tray saat jendela ditutup"),
+    ("Open Zeezou", "Buka Zeezou"),
+    ("Quit", "Keluar"),
     ("Web port", "Port web"),
     ("Save port", "Simpan port"),
     ("The web port is {}.{}", "Port web sekarang {}.{}"),
@@ -224,7 +227,15 @@ const INDONESIAN: &[(&str, &str)] = &[
     ("Open files with another editor", "Buka file dengan editor lain"),
     ("Coming soon.", "Segera hadir."),
     ("Check for updates automatically", "Cek pembaruan otomatis"),
-    ("Coming soon. For now, run zez update.", "Segera hadir. Untuk sekarang, jalankan zez update."),
+    ("Version {} is available.", "Versi {} tersedia."),
+    ("Open the download page", "Buka halaman unduhan"),
+    ("You have the latest version.", "Anda memakai versi terbaru."),
+    ("Could not check for updates: {}", "Tidak bisa memeriksa pembaruan: {}"),
+    ("Check now", "Cek sekarang"),
+    (
+        "This asks github.com for the newest version. Nothing about you is sent.",
+        "Ini bertanya ke github.com versi terbaru. Tidak ada data tentang Anda yang dikirim.",
+    ),
     // Folders and files
     ("This file cannot be opened.", "File ini tidak bisa dibuka."),
     ("This file cannot be read.", "File ini tidak bisa dibaca."),
@@ -306,6 +317,7 @@ mod tests {
             ("views.rs", include_str!("views.rs")),
             ("tree.rs", include_str!("tree.rs")),
             ("data.rs", include_str!("data.rs")),
+            ("tray.rs", include_str!("tray.rs")),
         ];
         let mut asked = 0;
         for (file, source) in sources {

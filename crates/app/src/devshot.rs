@@ -2,7 +2,7 @@
 //!
 //! `ZEZ_APP_VIEW`   home, services, sites, site:<name>, packages, mail, backups, settings, php,
 //!                  folder:<path in the Zeezou folder>, file:<path in the Zeezou folder>
-//! `ZEZ_APP_ACTION` one action, or several joined by +, such as start+backup. An action is: start, stop, backup, language:<en or id>, service:start:<id>, service:stop:<id>,
+//! `ZEZ_APP_ACTION` one action, or several joined by +, such as start+backup. An action is: start, stop, backup, language:<en or id>, signin:<on or off>, service:start:<id>, service:stop:<id>,
 //!                  install:<name>:<version>, site:<typed text>, or choose:<package>:<value>:<site>
 //! `ZEZ_APP_SHOT`   the .bmp file to write. The app closes after it saves the picture.
 //! `ZEZ_APP_SIZE`   the size of the window in points, such as 760x560 (read in main.rs).
@@ -69,7 +69,7 @@ pub fn step(app: &mut ZeezouApp, ui: &mut egui::Ui) {
     }
     let Some(path) = app.dev.shot.clone() else { return };
     // Wait for a job to end, and for the page to settle.
-    if app.busy.is_some() || app.dev.next < app.dev.actions.len() || app.dev.frames < 40 {
+    if app.busy.is_some() || app.checking || app.dev.next < app.dev.actions.len() || app.dev.frames < 40 {
         return;
     }
     if !app.dev.requested {
@@ -82,6 +82,7 @@ pub fn step(app: &mut ZeezouApp, ui: &mut egui::Ui) {
         return;
     }
     if app.dev.saved.load(Ordering::SeqCst) {
+        app.quitting = true;
         ctx.send_viewport_cmd(ViewportCommand::Close);
     }
 }
@@ -92,6 +93,34 @@ fn run_action(app: &mut ZeezouApp, ctx: &egui::Context, action: &str) {
         "start" => app.start(ctx),
         "backup" => app.backup(ctx),
         "language" => app.set_language(rest),
+        "signin" => app.set_sign_in(rest == "on"),
+        // Saves the icon of the tray and of the window as pictures in the folder that is named.
+        "icon" => {
+            for (name, dot) in
+                [("none", crate::icon::Dot::None), ("some", crate::icon::Dot::Some), ("all", crate::icon::Dot::All)]
+            {
+                let size = 128;
+                let mut rgba = crate::icon::render(size, dot);
+                // The picture has no see-through parts, so the icon is put on light gray.
+                for pixel in rgba.chunks_mut(4) {
+                    let alpha = u16::from(pixel[3]);
+                    for channel in &mut pixel[..3] {
+                        *channel = ((u16::from(*channel) * alpha + 220 * (255 - alpha)) / 255) as u8;
+                    }
+                    pixel[3] = 255;
+                }
+                let image = egui::ColorImage::from_rgba_unmultiplied([size as usize, size as usize], &rgba);
+                let _ = write_bmp(&std::path::Path::new(rest).join(format!("icon-{name}.bmp")), &image);
+            }
+        }
+        // What a click on the icon or the menu would do: open, start, stop, quit. And hide, as closing the window does.
+        "tray" if rest == "hide" => app.hide_to_tray(ctx),
+        "tray" => {
+            if let Some(command) = crate::tray::Command::named(rest) {
+                app.tray.send(command);
+            }
+        }
+        "checkupdates" => app.check_updates(ctx, true),
         "stop" => app.stop(ctx),
         "install" => {
             let (name, version) = rest.split_once(':').unwrap_or((rest, ""));

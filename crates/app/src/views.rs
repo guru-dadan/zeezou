@@ -10,6 +10,30 @@ use crate::i18n::{t, tf};
 use crate::theme::{self, Palette};
 use crate::tree;
 
+/// A note at the top of every page when a newer version of Zeezou was released.
+pub fn update_note(app: &mut ZeezouApp, ui: &mut Ui, p: &Palette) {
+    let Some(latest) = app.update.clone() else { return };
+    if app.update_hidden {
+        return;
+    }
+    let (mut open, mut close) = (false, false);
+    Frame::new().fill(p.note).corner_radius(8).inner_margin(12).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new(tf("Version {} is available.", &[&latest.version])).color(p.note_text));
+            open = ui.add(plain(&t("Open the download page"))).clicked();
+            close = ui.add(Button::new(RichText::new(t("Close")).color(p.note_text)).frame(false)).clicked();
+        });
+    });
+    ui.add_space(8.0);
+    if open {
+        open_link(ui, &latest.url);
+    }
+    if close {
+        app.update_hidden = true;
+    }
+}
+
 pub fn show(app: &mut ZeezouApp, ui: &mut Ui, p: &Palette) {
     match app.view.clone() {
         View::Home => {
@@ -441,6 +465,10 @@ fn settings_page(app: &mut ZeezouApp, ui: &mut Ui, p: &Palette) {
         if ui.checkbox(&mut sign_in, t("Open Zeezou when the computer starts")).changed() {
             app.set_sign_in(sign_in);
         }
+        let mut to_tray = app.settings.app.close_to_tray;
+        if ui.checkbox(&mut to_tray, t("Keep Zeezou in the tray when the window is closed")).changed() {
+            app.set_close_to_tray(to_tray);
+        }
         let mut auto_start = app.settings.app.auto_start;
         if ui.checkbox(&mut auto_start, t("Start services when Zeezou opens")).changed() {
             app.set_auto_start(auto_start);
@@ -476,6 +504,17 @@ fn settings_page(app: &mut ZeezouApp, ui: &mut Ui, p: &Palette) {
         let ui = &mut cols[2];
         ui.label(RichText::new(t("Files and updates")).size(19.0).color(p.text));
         later(ui, &t("Open files with another editor"), &t("Coming soon."));
-        later(ui, &t("Check for updates automatically"), &t("Coming soon. For now, run zez update."));
+        let mut check = app.settings.app.check_updates;
+        if ui.checkbox(&mut check, t("Check for updates automatically")).changed() {
+            app.set_check_updates(check);
+        }
+        ui.label(
+            RichText::new(t("This asks github.com for the newest version. Nothing about you is sent."))
+                .size(13.0)
+                .color(p.muted),
+        );
+        if ui.add_enabled(!app.checking, plain(&t("Check now"))).clicked() {
+            app.check_updates(ui.ctx(), true);
+        }
     });
 }

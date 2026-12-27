@@ -8,6 +8,7 @@ use anyhow::{Result, bail};
 use eframe::egui;
 use zeezou_core::layout::Layout;
 use zeezou_core::manifest::{self, Manifest, series, version_key};
+use zeezou_core::selfupdate::{self, Latest};
 use zeezou_core::{daemon, db, install, services, update, win};
 
 use crate::i18n::{t, tf};
@@ -288,6 +289,23 @@ fn zez_exe() -> Result<PathBuf> {
         bail!("zez.exe was not found next to the app: {}", exe.display());
     }
     Ok(exe)
+}
+
+/// What a check for a newer version of Zeezou found.
+pub struct CheckResult {
+    /// The person asked for it, so every answer is shown, also "nothing new" and a failure.
+    pub manual: bool,
+    pub outcome: Result<Option<Latest>, String>,
+}
+
+/// Asks GitHub for the newest version on another thread. The app stays free meanwhile.
+pub fn spawn_check(ctx: &egui::Context, manual: bool, tx: &Sender<CheckResult>) {
+    let (ctx, tx) = (ctx.clone(), tx.clone());
+    thread::spawn(move || {
+        let outcome = selfupdate::check(env!("CARGO_PKG_VERSION")).map_err(|e| format!("{e:#}"));
+        let _ = tx.send(CheckResult { manual, outcome });
+        ctx.request_repaint();
+    });
 }
 
 /// Runs a job on another thread, and sends what came of it.

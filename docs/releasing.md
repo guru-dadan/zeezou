@@ -21,9 +21,13 @@ A release is built by hand from GitHub Actions. Nothing is built when you push.
 | `zez-<version>-windows-x86_64-update.zip` | `zez.exe`, `zeezou.exe`, and `packages/` only, with no folder around them | PowerShell |
 | `SHA256SUMS.txt` | The SHA-256 of the three files above | PowerShell |
 
-**Setup.** It installs to `%LOCALAPPDATA%\Programs\Zeezou` and asks for no admin rights, because Zeezou keeps its sites, databases, and downloaded programs next to `zez.exe`. It puts Zeezou in the Start menu, and it can add the folder to the user's PATH. It runs `zez stop` and closes the app before it replaces files, and uninstalling removes only the files it installed, never the user's data. Running a newer setup over an older install is an update.
+**Setup.** It installs to `%LOCALAPPDATA%\Programs\Zeezou` and asks for no admin rights, because Zeezou keeps its sites, databases, and downloaded programs next to `zez.exe`. It puts Zeezou in the Start menu, and it can add the folder to the user's PATH. It runs `zez stop` and closes the app of that folder (and only that one: a Zeezou in another folder is left alone) before it replaces or removes files, and uninstalling removes only the files it installed, never the user's data. Running a newer setup over an older install is an update.
 
 **Update.** Unzipping it over a Zeezou folder replaces `zez.exe`, `zeezou.exe`, and the manifests in `packages/`. It holds no `data/`, `apps/`, `config/`, `www/`, or `zeezou.toml`, so those are never touched, and a manifest that the user added to `packages/` stays. The programs cannot be replaced while they run, so use Stop all, or `zez stop`, and close the app first.
+
+## How the app learns about a new release
+
+The app reads `https://github.com/guru-dadan/zeezou/releases.atom` and takes the highest tag of the form `v<number>.<number>.<number>`. The workflow already names tags like that. Keep it so, or the app will not see a release. Pre-releases count, which is why the app does not use the "latest release" page of GitHub: that page leaves them out, and every version below `1.0.0` is a pre-release. If the repository is renamed or moved, change `REPO` in `crates/core/src/selfupdate.rs`. The app only tells the person. It does not install anything.
 
 ## Good to know
 

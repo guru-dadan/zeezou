@@ -84,9 +84,10 @@ Sites:
 - [x] Sites: create one, and choose its PHP and MySQL
 - [x] Log viewer, and a view of the files in the Zeezou folder
 - [x] "Back up now" for MySQL
-- [ ] Tray icon
+- [x] Tray icon, with a menu and a dot for the state of the services, and an option to keep the app in the tray
 - [x] Start the services when the app opens
-- [ ] Open at sign-in (built, and tested on a key of its own, but not yet on the real `Run` key)
+- [x] Tell the person when a newer version is released (asks github.com only when allowed)
+- [ ] Open at sign-in (the value in the real `Run` key is written, found, and removed correctly, and the key is restored exactly. Not yet seen: Windows opening the app after a real sign-out and sign-in)
 - [x] English and Indonesian
 - [ ] Code signing for Windows, or instructions for the SmartScreen warning
 

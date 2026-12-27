@@ -37,7 +37,7 @@ You need [Rust](https://rustup.rs) with the MSVC toolchain.
 cargo build --release
 ```
 
-This makes two programs in `target\release`: `zez.exe`, the command, and `zeezou.exe`, the desktop app. The app does what the command does, in a window: it starts and stops the services (all together, or one by one), lists the sites, installs packages, backs up the databases, and shows the Zeezou folder. It speaks English and Bahasa Indonesia, and the language of Windows is the default. Run it with `.\target\release\zeezou.exe`. It is not finished: there is no tray icon yet.
+This makes two programs in `target\release`: `zez.exe`, the command, and `zeezou.exe`, the desktop app. The app does what the command does, in a window: it starts and stops the services (all together, or one by one), lists the sites, installs packages, backs up the databases, and shows the Zeezou folder. It speaks English and Bahasa Indonesia, and the language of Windows is the default. Run it with `.\target\release\zeezou.exe`. It can tell you when a newer version is released: turn on "Check for updates automatically" in Settings, or press "Check now". It then asks github.com for the newest version number, and sends nothing about you. It does not install the update for you: it opens the download page. It puts an icon in the notification area, with a dot that is green when all the services run. A click on it opens the window, and its menu can start and stop the services and quit the app. In Settings you can choose that closing the window keeps Zeezou in the tray. There is one window for each folder: starting it again shows the one that runs.
 
 The command can start and stop one service too:
 

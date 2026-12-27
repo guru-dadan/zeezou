@@ -1,9 +1,13 @@
 //! The few Windows calls that the standard library does not cover.
 
 use std::os::windows::io::AsRawHandle;
+use std::path::Path;
 
 use anyhow::{Result, bail};
-use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, HANDLE_FLAG_INHERIT, SetHandleInformation};
+use windows_sys::Win32::Foundation::{
+    CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, HANDLE_FLAG_INHERIT, SetHandleInformation, SetLastError,
+    WAIT_OBJECT_0,
+};
 use windows_sys::Win32::Globalization::GetUserDefaultLocaleName;
 use windows_sys::Win32::NetworkManagement::IpHelper::{
     GetExtendedTcpTable, MIB_TCP6ROW_OWNER_PID, MIB_TCPROW_OWNER_PID, TCP_TABLE_OWNER_PID_LISTENER,
@@ -17,6 +21,7 @@ use windows_sys::Win32::System::Registry::{
     HKEY, HKEY_CURRENT_USER, KEY_QUERY_VALUE, KEY_SET_VALUE, REG_OPTION_NON_VOLATILE, REG_SZ, RegCloseKey,
     RegCreateKeyExW, RegDeleteKeyW, RegDeleteValueW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW,
 };
+use windows_sys::Win32::System::Threading::{CreateEventW, CreateMutexW, INFINITE, SetEvent, WaitForSingleObject};
 use windows_sys::Win32::System::Threading::{
     GetCurrentProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
 };
@@ -144,6 +149,64 @@ pub fn free_port(start: u16, avoid: &[u16]) -> Option<u16> {
     (start..=u16::MAX).find(|port| !used.contains(port) && !avoid.contains(port))
 }
 
+/// Holds the right to be the one Zeezou of a folder. The handles live as long as the process.
+pub struct Guard {
+    event: usize,
+}
+
+pub enum Start {
+    /// This process is the first. It keeps the guard.
+    First(Guard),
+    /// Another Zeezou of this folder runs, and it was told to show its window.
+    Running,
+}
+
+/// A name that is the same for every program that uses the same folder, and different for another folder.
+pub fn instance_key(root: &Path) -> String {
+    // FNV-1a over the path in lower case, because Windows paths do not care about case.
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in root.to_string_lossy().to_lowercase().bytes() {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    format!("Zeezou-{hash:016x}")
+}
+
+/// Only one window of the app per folder. A second start tells the first to show itself, and ends.
+pub fn single_instance(key: &str) -> Result<Start> {
+    unsafe {
+        // Both programs open the same named event, so no start is lost, whoever is first.
+        let event = CreateEventW(std::ptr::null(), 0, 0, wide(&format!("Local\\{key}-show")).as_ptr());
+        if event.is_null() {
+            bail!("cannot create an event: {}", std::io::Error::last_os_error());
+        }
+        SetLastError(0);
+        let mutex = CreateMutexW(std::ptr::null(), 0, wide(&format!("Local\\{key}")).as_ptr());
+        if mutex.is_null() {
+            bail!("cannot create a mutex: {}", std::io::Error::last_os_error());
+        }
+        if GetLastError() == ERROR_ALREADY_EXISTS {
+            SetEvent(event);
+            CloseHandle(mutex);
+            CloseHandle(event);
+            return Ok(Start::Running);
+        }
+        Ok(Start::First(Guard { event: event as usize }))
+    }
+}
+
+impl Guard {
+    /// Runs `wake` on another thread each time a second start asks this one to show itself.
+    pub fn on_second_start(&self, wake: impl Fn() + Send + 'static) {
+        let event = self.event;
+        std::thread::spawn(move || {
+            while unsafe { WaitForSingleObject(event as HANDLE, INFINITE) } == WAIT_OBJECT_0 {
+                wake();
+            }
+        });
+    }
+}
+
 /// The language of the user in Windows, such as id-ID. Empty when it is not known.
 pub fn system_language() -> String {
     // LOCALE_NAME_MAX_LENGTH is 85.
@@ -255,6 +318,10 @@ pub fn keep_std_handles_private() {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
+    use super::{Start, instance_key, single_instance};
+
     #[test]
     fn a_job_ends_its_process_and_leaves_the_caller_alone() {
         use std::os::windows::process::CommandExt;
@@ -295,6 +362,30 @@ mod tests {
         super::registry_delete_key(&key).unwrap();
         super::registry_delete_key(r"Software\ZeezouTest").unwrap();
         assert_eq!(super::registry_get(&key, "Zeezou"), None);
+    }
+
+    #[test]
+    fn the_second_start_is_told_to_show_the_first() {
+        use std::sync::mpsc::channel;
+        let key = format!("ZeezouTest-{}", std::process::id());
+        let Start::First(guard) = single_instance(&key).unwrap() else { panic!("the first start must be first") };
+        let (tx, rx) = channel();
+        guard.on_second_start(move || {
+            let _ = tx.send(());
+        });
+        assert!(matches!(single_instance(&key).unwrap(), Start::Running));
+        rx.recv_timeout(std::time::Duration::from_secs(5)).expect("the first start was not woken");
+        // Another folder is another Zeezou.
+        let other = format!("ZeezouTest-{}-other", std::process::id());
+        assert!(matches!(single_instance(&other).unwrap(), Start::First(_)));
+    }
+
+    #[test]
+    fn a_folder_has_one_key_that_ignores_case() {
+        let a = instance_key(Path::new(r"D:\Zeezou"));
+        assert_eq!(a, instance_key(Path::new(r"d:\zeezou")));
+        assert_ne!(a, instance_key(Path::new(r"D:\Other")));
+        assert!(a.starts_with("Zeezou-") && a.len() == 7 + 16);
     }
 
     #[test]

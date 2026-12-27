@@ -181,6 +181,20 @@ begin
   end;
 end;
 
+// Ends the app of this folder, so that its file can be replaced or removed. It keeps nothing to save.
+// Only the program in this folder is ended. Zeezou in another folder is left alone.
+procedure CloseApp;
+var
+  Exe, Command: string;
+  ResultCode: Integer;
+begin
+  Exe := ExpandConstant('{app}\zeezou.exe');
+  StringChangeEx(Exe, '''', '''''', True);
+  Command := '-NoProfile -ExecutionPolicy Bypass -Command "Get-Process zeezou -ErrorAction SilentlyContinue | ' +
+    'Where-Object { $_.Path -eq ''' + Exe + ''' } | Stop-Process -Force"';
+  Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'), Command, '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+end;
+
 // An update must not replace zez.exe while services are running.
 function PrepareToInstall(var NeedsRestart: Boolean): string;
 var
@@ -191,8 +205,7 @@ begin
   Exe := ExpandConstant('{app}\zez.exe');
   if FileExists(Exe) then
     Exec(Exe, 'stop', ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, ResultCode);
-  // The window of the app is closed, so that its file can be replaced. It keeps nothing to save.
-  Exec(ExpandConstant('{sys}\taskkill.exe'), '/IM zeezou.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  CloseApp;
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
@@ -203,6 +216,8 @@ end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
+  if CurUninstallStep = usUninstall then
+    CloseApp;
   if CurUninstallStep = usPostUninstall then
   begin
     RemoveFromPath(ExpandConstant('{app}'));

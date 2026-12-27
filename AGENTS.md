@@ -25,7 +25,7 @@ These principles settle most arguments:
 | Path | What it does |
 |---|---|
 | `crates/cli/src/main.rs` | `zez`, the command line (clap): `install`, `use`, `update`, `db`, `start`, `stop`, `status`, and a hidden `daemon`. |
-| `crates/app/src/` | `zeezou`, the desktop app (egui). `app.rs` is the window, `views.rs` the pages, `tree.rs` the folder tree and the folder and file pages, `data.rs` what the pages read and the jobs that take a while, `theme.rs` the colors, `widgets.rs` the menu row, `i18n.rs` the words in English and Bahasa Indonesia, and `devshot.rs` the debug-only screenshot hooks. |
+| `crates/app/src/` | `zeezou`, the desktop app (egui). `app.rs` is the window, `views.rs` the pages, `tree.rs` the folder tree and the folder and file pages, `data.rs` what the pages read and the jobs that take a while, `theme.rs` the colors, `widgets.rs` the menu row, `i18n.rs` the words in English and Bahasa Indonesia, `tray.rs` the icon in the notification area and its menu, `icon.rs` the icon, drawn in code, and `devshot.rs` the debug-only screenshot hooks. |
 | `crates/core/src/layout.rs` | The portable folder, `ZEZ_HOME`, and `zeezou.toml` (ports, chosen versions, per-site choices, the app's theme). |
 | `crates/core/src/manifest.rs` | Package manifests and the version rules: `series`, `update_scope`, `version_key`. |
 | `crates/core/src/install.rs` | Download, verify SHA-256, extract. |
@@ -33,6 +33,7 @@ These principles settle most arguments:
 | `crates/core/src/mysql.rs` | One MySQL series: config, first start, backup, version record, shutdown. |
 | `crates/core/src/daemon.rs` | The background process, its state file, and how the programs talk to it. |
 | `crates/core/src/db.rs` | `zez db export` and `zez db import`. |
+| `crates/core/src/selfupdate.rs` | Asks the release feed of the repository whether a newer version of Zeezou exists. |
 | `crates/core/src/update.rs` | `zez update`, and `pending()`, the list of updates that the app shows too. |
 | `crates/core/src/win.rs` | The few Windows calls: Job Object, listening ports, a free port. |
 | `packages/*.toml` | Package manifests. Every release ships them. |
@@ -112,8 +113,10 @@ Unit tests do not start services. To test `zez` for real:
 - It calls `zeezou-core` directly. A start or a stop runs on another thread, so the window never waits. The window reads the state again every 1.5 seconds, and the services keep running when the window is closed.
 - It writes nothing outside its folder, with one exception that is off until the person turns it on: "Open Zeezou when the computer starts" sets one value, `Zeezou`, under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, and clearing the box removes it. `eframe`'s `persistence` feature is not on. The theme, the language, and starting the services when the app opens are kept in `zeezou.toml`.
 - Every text that a person reads goes through `t("English text")` or `tf("... {} ...", &[args])` in `i18n.rs`, and needs an entry in its table. A test scans the source and fails for a text with no entry. Messages from the core stay in English.
+- The app talks to the internet in one case: "Check for updates automatically" (off until the person turns it on) and the "Check now" button read `releases.atom` of the repository on github.com. Only version numbers are read, and nothing about the person is sent. The feed is used instead of `releases/latest`, because that page skips pre-releases, and every version below 1.0.0 is one. The page that the app opens is built from the version, never taken from the answer.
+- There is one window of the app for each folder. A second start of `zeezou.exe` tells the first to show itself, through a named event, and ends. The icon in the tray has the menu Open, Start all, Stop all, and Quit, and a left click opens the window. With "Keep Zeezou in the tray when the window is closed" (off by default), the close button hides the window, and the services and the app keep running. Quit ends the app, and the services keep running, as when the window is closed. The icon has a dot: none when no service runs, orange when some run, green when all run. The events of the tray come from other threads, so they go through a channel, and the window is woken to read it. A hidden window still gets that wake-up, and the tests show it.
 - A page for something that does not exist yet is shown dimmed with a short note, never as if it worked.
-- Debug builds have hooks for testing without a mouse (`devshot.rs`). `ZEZ_APP_VIEW` opens a page, `ZEZ_APP_ACTION` runs `start`, `stop`, `backup`, `language:<en or id>`, `service:start:<id>`, `service:stop:<id>`, `site:<text>`, `choose:<package>:<value>:<site>`, or `install:<name>:<version>` (several can be joined by `+`), `ZEZ_APP_SIZE` sets the window size such as `760x560`, and `ZEZ_APP_SHOT` saves a `.bmp` picture and closes the app. Windows PowerShell can turn the picture into a PNG with `System.Drawing`. A release build has none of this.
+- Debug builds have hooks for testing without a mouse (`devshot.rs`). `ZEZ_APP_VIEW` opens a page, `ZEZ_APP_ACTION` runs `start`, `stop`, `backup`, `tray:<open, start, stop, quit, or hide>` (what the tray would do), `icon:<folder>` (saves the icons as pictures), `language:<en or id>`, `service:start:<id>`, `service:stop:<id>`, `site:<text>`, `choose:<package>:<value>:<site>`, or `install:<name>:<version>` (several can be joined by `+`), `ZEZ_APP_SIZE` sets the window size such as `760x560`, `ZEZ_UPDATE_URL` points the check for a newer version at a server on this computer such as `http://127.0.0.1:18999`, and `ZEZ_APP_SHOT` saves a `.bmp` picture and closes the app. Windows PowerShell can turn the picture into a PNG with `System.Drawing`. A release build has none of this.
 - A click on a button is not covered by those hooks. The jobs behind the buttons are.
 
 ## Releasing
@@ -128,5 +131,6 @@ A release is built by hand from GitHub Actions and is refused when its version i
 - MySQL refuses to go back to an older series after it upgraded the files. That is why each series has its own folder.
 - Windows PowerShell 5.1 writes backslashes into zip entries with `Compress-Archive`. The runner uses PowerShell 7, which does not.
 - Inno Setup's uninstall step type is `TUninstallStep`. The PATH code keeps a trailing `;` and every other entry, so that uninstalling restores the exact old text.
+- Never test the app by starting it again while an earlier one still runs: the second one only wakes the first and ends, and the test sees nothing wrong. End the earlier one first.
 - Antivirus programs can slow the first start of a new unsigned `.exe` and can re-sign HTTPS traffic. Downloads use the Windows certificate store for this reason.
 - `.gitattributes` keeps `*.sh` files on LF. A CRLF script fails on the Linux runner.
