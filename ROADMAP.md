@@ -96,7 +96,7 @@ Sites:
 ## v0.4: Linux
 
 - [ ] Build on Windows, Linux, and macOS in GitHub Actions (`build.yml`): the code is checked for Linux and Apple silicon on this PC and the workflow is written, but it has not run on GitHub yet, and nothing has run on Linux or macOS
-- [ ] Choose the source of PHP and Nginx binaries
+- [ ] Choose the source of PHP and Nginx binaries: decided to build them ourselves in GitHub Actions (`packages.yml`, static PHP with static-php-cli, static Nginx), so that each has a checksum of ours. The workflow is written, but it has not run yet, and the manifests and the `.tar.gz` unpacking in `install.rs` are still to do
 - [ ] PHP-FPM in place of `php-cgi`
 - [ ] CLI and desktop app on at least two Linux distributions
 - [ ] List missing libraries on each distribution

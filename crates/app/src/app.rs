@@ -54,6 +54,8 @@ pub struct ZeezouApp {
     /// Windows opens the app at sign-in.
     pub sign_in: bool,
     pub tray: Tray,
+    /// The icon of the app, shown in the header.
+    logo: egui::TextureHandle,
     /// The window was hidden in the tray, and this is the app that runs there.
     pub hidden: bool,
     /// Set when the app is really to end, so that a request to close the window is not turned into hiding it.
@@ -83,6 +85,11 @@ impl ZeezouApp {
         theme::apply(&cc.egui_ctx, &settings.app.theme);
         i18n::set(i18n::resolve(&settings.app.language, &sys::system_language()));
         let tray = Tray::new(&cc.egui_ctx, guard);
+        let logo = cc.egui_ctx.load_texture(
+            "logo",
+            egui::ColorImage::from_rgba_unmultiplied([64, 64], &crate::icon::render(64, crate::icon::Dot::None)),
+            egui::TextureOptions::LINEAR,
+        );
         let tree_open = ["", "apps", "apps/php", "www"].iter().map(|p| layout.root.join(p)).collect();
         let mut app = ZeezouApp {
             overview: Overview::default(),
@@ -98,6 +105,7 @@ impl ZeezouApp {
             port_text: String::new(),
             sign_in: false,
             tray,
+            logo,
             hidden: false,
             quitting: false,
             update: None,
@@ -327,7 +335,7 @@ impl ZeezouApp {
     /// The path in the header: each part is a button that goes there.
     fn crumbs(&self) -> Vec<(String, View)> {
         let root = &self.layout.root;
-        let home = root.file_name().map_or_else(|| "ZeeZou".to_string(), |n| n.to_string_lossy().into_owned());
+        let home = t("Computer");
         let one = |text: &str, view: View| vec![(text.to_string(), view)];
         match &self.view {
             View::Home => one(&home, View::Home),
@@ -358,6 +366,10 @@ impl ZeezouApp {
             .show_separator_line(false)
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
+                    // A soft square behind the icon, because its own square has the color of the header.
+                    Frame::new().fill(p.header_soft).corner_radius(10).inner_margin(4).show(ui, |ui| {
+                        ui.add(egui::Image::new((self.logo.id(), vec2(32.0, 32.0))));
+                    });
                     ui.label(RichText::new("ZeeZou").size(23.0).color(theme::ON_HEADER));
                     ui.add_space(8.0);
                     Frame::new().fill(p.header_soft).corner_radius(8).inner_margin(Margin::symmetric(8, 0)).show(
@@ -402,28 +414,46 @@ impl ZeezouApp {
             });
     }
 
-    fn footer(&self, ui: &mut Ui, p: &Palette) {
-        Panel::bottom("footer").frame(Frame::new().fill(p.sidebar).inner_margin(Margin::symmetric(20, 10))).show(
+    fn footer(&mut self, ui: &mut Ui, p: &Palette) {
+        let mut check = false;
+        Panel::bottom("footer").frame(Frame::new().fill(p.sidebar).inner_margin(Margin::symmetric(20, 6))).show(
             ui,
             |ui| {
                 ui.horizontal(|ui| {
                     let o = &self.overview;
+                    let (running, total) = (o.running_count(), o.services.len());
+                    // A dot and the words say the same thing, so the color is never the only sign.
+                    let dot = if total > 0 && running == total {
+                        p.good
+                    } else if running > 0 {
+                        theme::WARN
+                    } else {
+                        p.muted
+                    };
+                    let (rect, _) = ui.allocate_exact_size(vec2(12.0, 12.0), egui::Sense::hover());
+                    ui.painter().circle_filled(rect.center(), 5.0, dot);
                     let text = if o.starting {
                         t("Starting...")
                     } else {
-                        tf(
-                            "{} of {} services running",
-                            &[&o.running_count().to_string(), &o.services.len().to_string()],
-                        )
+                        tf("{} of {} services running", &[&running.to_string(), &total.to_string()])
                     };
                     ui.label(RichText::new(text).color(p.text));
                     if let Some(busy) = &self.busy {
                         ui.spinner();
                         ui.label(RichText::new(busy).color(p.muted));
                     }
+                    ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
+                        let label = if self.checking { t("Checking...") } else { t("Check for updates") };
+                        let button = Button::new(label).min_size(vec2(0.0, theme::TARGET));
+                        check = ui.add_enabled(!self.checking, button).clicked();
+                        ui.label(RichText::new(tf("Version {}", &[&data::current_version()])).color(p.muted));
+                    });
                 });
             },
         );
+        if check {
+            self.check_updates(ui.ctx(), true);
+        }
     }
 
     fn sidebar(&mut self, ui: &mut Ui, p: &Palette) {

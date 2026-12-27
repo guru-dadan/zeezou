@@ -1,0 +1,249 @@
+name: Build packages
+
+# This runs only when someone clicks "Run workflow". It builds the programs that ZeeZou
+# downloads on Linux and macOS, because no trusted source offers them with a checksum:
+#   PHP    static php and php-fpm, built with static-php-cli (Linux and macOS)
+#   Nginx  a static build from the source of nginx.org (Linux only for now)
+# MySQL is not built here. It comes from the official downloads of Oracle.
+#
+# Each program goes to a GitHub release of its own, named php-<version> or nginx-<version>,
+# with one .sha256 file next to every archive. Running it again for the same version can add
+# a system that is missing, and it never replaces a file that is already there.
+# The package manifests in packages/ are written by hand from the lines in the job summary.
+on:
+  workflow_dispatch:
+    inputs:
+      php_version:
+        description: PHP version to build, such as 8.4.29. Leave empty to skip PHP.
+        type: string
+        default: ""
+      nginx_version:
+        description: Nginx version to build, such as 1.30.0. Leave empty to skip Nginx.
+        type: string
+        default: ""
+      nginx_sha256:
+        description: SHA-256 of the nginx source file (nginx-<version>.tar.gz). Needed when building Nginx.
+        type: string
+        default: ""
+      linux:
+        description: Build for Linux (x86_64)
+        type: boolean
+        default: true
+      macos:
+        description: Build for macOS (Apple silicon and Intel). Nginx is not built there yet.
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: packages
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    name: Check the choices
+    runs-on: ubuntu-latest
+    outputs:
+      php: ${{ steps.plan.outputs.php }}
+      nginx: ${{ steps.plan.outputs.nginx }}
+    steps:
+      - name: Plan
+        id: plan
+        env:
+          PHP_VERSION: ${{ inputs.php_version }}
+          NGINX_VERSION: ${{ inputs.nginx_version }}
+          NGINX_SHA256: ${{ inputs.nginx_sha256 }}
+          LINUX: ${{ inputs.linux }}
+          MACOS: ${{ inputs.macos }}
+        run: |
+          number='^[0-9]+\.[0-9]+\.[0-9]+$'
+          php=()
+          if [ -n "$PHP_VERSION" ]; then
+            [[ "$PHP_VERSION" =~ $number ]] || { echo "::error::The PHP version must be three numbers, such as 8.4.29."; exit 1; }
+            if [ "$LINUX" = "true" ]; then php+=('{"platform":"linux-x86_64","os":"ubuntu-latest"}'); fi
+            if [ "$MACOS" = "true" ]; then
+              php+=('{"platform":"macos-aarch64","os":"macos-latest"}')
+              php+=('{"platform":"macos-x86_64","os":"macos-15-intel"}')
+            fi
+          fi
+          nginx=()
+          if [ -n "$NGINX_VERSION" ]; then
+            [[ "$NGINX_VERSION" =~ $number ]] || { echo "::error::The Nginx version must be three numbers, such as 1.30.0."; exit 1; }
+            [[ "$NGINX_SHA256" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::Give the SHA-256 of the nginx source file, 64 lowercase hex digits."; exit 1; }
+            if [ "$LINUX" = "true" ]; then nginx+=('{"platform":"linux-x86_64"}'); fi
+          fi
+          if [ "${#php[@]}" -eq 0 ] && [ "${#nginx[@]}" -eq 0 ]; then
+            echo "::error::Nothing to build. Give a version and tick a system."
+            exit 1
+          fi
+          echo "php=[$(IFS=,; echo "${php[*]}")]" >> "$GITHUB_OUTPUT"
+          echo "nginx=[$(IFS=,; echo "${nginx[*]}")]" >> "$GITHUB_OUTPUT"
+
+  php:
+    name: PHP for ${{ matrix.platform }}
+    needs: plan
+    if: ${{ needs.plan.outputs.php != '[]' }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: true
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.php) }}
+    env:
+      PHP_VERSION: ${{ inputs.php_version }}
+      PLATFORM: ${{ matrix.platform }}
+    steps:
+      # The builder is the nightly build of static-php-cli. Its checksum is written to the log,
+      # so that a build can be traced. PHP itself is built from source, not downloaded.
+      - name: Get the builder
+        run: |
+          curl -fsSL -o spc "https://dl.static-php.dev/static-php-cli/spc-bin/nightly/spc-$PLATFORM"
+          chmod +x spc
+          ./spc --version
+          echo "Builder SHA-256: $(shasum -a 256 spc | cut -d' ' -f1)"
+
+      # The extensions are a first guess for web development. Static PHP cannot load more later.
+      - name: Build PHP
+        run: |
+          cat > craft.yml <<EOF
+          php-version: ${PHP_VERSION}
+          extensions: bcmath,calendar,ctype,curl,dom,exif,fileinfo,filter,gd,iconv,intl,mbstring,mysqli,mysqlnd,opcache,openssl,pdo,pdo_mysql,pdo_sqlite,phar,posix,session,simplexml,sodium,sqlite3,tokenizer,xml,xmlreader,xmlwriter,zip,zlib
+          sapi:
+            - cli
+            - fpm
+          EOF
+          ./spc craft --debug
+
+      - name: The build must be what was asked for
+        run: |
+          reported=$(buildroot/bin/php -r 'echo PHP_VERSION;')
+          [ "$reported" = "$PHP_VERSION" ] || { echo "::error::php reports $reported, but $PHP_VERSION was asked."; exit 1; }
+          buildroot/bin/php -m | grep -qx pdo_mysql || { echo "::error::pdo_mysql is missing."; exit 1; }
+          buildroot/bin/php-fpm -v
+
+      - name: Pack
+        run: |
+          name="php-$PHP_VERSION-$PLATFORM"
+          mkdir -p dist "stage/$name"
+          cp buildroot/bin/php buildroot/bin/php-fpm "stage/$name"
+          chmod 755 "stage/$name/php" "stage/$name/php-fpm"
+          tar -C stage -czf "dist/$name.tar.gz" "$name"
+          (cd dist && shasum -a 256 "$name.tar.gz" > "$name.tar.gz.sha256")
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: pkg-php-${{ matrix.platform }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 1
+
+  nginx:
+    name: Nginx for ${{ matrix.platform }}
+    needs: plan
+    if: ${{ needs.plan.outputs.nginx != '[]' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.nginx) }}
+    env:
+      NGINX_VERSION: ${{ inputs.nginx_version }}
+      NGINX_SHA256: ${{ inputs.nginx_sha256 }}
+      PLATFORM: ${{ matrix.platform }}
+    steps:
+      - name: Download the source and check it
+        run: |
+          curl -fsSL -o "nginx-$NGINX_VERSION.tar.gz" "https://nginx.org/download/nginx-$NGINX_VERSION.tar.gz"
+          echo "$NGINX_SHA256  nginx-$NGINX_VERSION.tar.gz" | sha256sum --check --strict
+
+      # Alpine uses musl, so the program is linked statically and runs on any Linux.
+      - name: Build
+        run: |
+          docker run --rm -e NGINX_VERSION -v "$PWD:/work" -w /work alpine:3.21 sh -ec '
+            apk add --no-cache build-base linux-headers pcre2-dev zlib-dev zlib-static openssl-dev openssl-libs-static
+            tar xzf "nginx-$NGINX_VERSION.tar.gz"
+            cd "nginx-$NGINX_VERSION"
+            ./configure --prefix=/tmp/zeezou-nginx \
+              --with-cc-opt="-static -O2" --with-ld-opt="-static" \
+              --with-http_ssl_module --with-http_v2_module --with-http_gzip_static_module \
+              --with-http_stub_status_module --with-http_realip_module
+            make -j"$(nproc)"
+            strip objs/nginx
+            cp objs/nginx /work/nginx-built
+          '
+
+      - name: The build must be what was asked for, and static
+        run: |
+          [ "$(./nginx-built -v 2>&1)" = "nginx version: nginx/$NGINX_VERSION" ] || { echo "::error::nginx reports a different version."; ./nginx-built -v; exit 1; }
+          if ldd ./nginx-built 2>&1 | grep -qv "not a dynamic executable"; then
+            echo "::error::nginx is not static."
+            ldd ./nginx-built || true
+            exit 1
+          fi
+
+      - name: Pack
+        run: |
+          name="nginx-$NGINX_VERSION-$PLATFORM"
+          mkdir -p dist "stage/$name"
+          cp nginx-built "stage/$name/nginx"
+          chmod 755 "stage/$name/nginx"
+          tar -C stage -czf "dist/$name.tar.gz" "$name"
+          (cd dist && sha256sum "$name.tar.gz" > "$name.tar.gz.sha256")
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: pkg-nginx-${{ matrix.platform }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    name: Publish the packages
+    needs: [plan, php, nginx]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && !contains(needs.*.result, 'failure') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # creates the tags and the releases
+    env:
+      PHP_VERSION: ${{ inputs.php_version }}
+      NGINX_VERSION: ${{ inputs.nginx_version }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: pkg-*
+          merge-multiple: true
+          path: files
+
+      - name: The files must match their checksums
+        run: cd files && sha256sum --check --strict -- *.sha256
+
+      # A release is made once for each version. A second run adds the files that are not there yet,
+      # and fails on a file that exists, so that a published package never changes.
+      - name: Publish
+        run: |
+          publish() {
+            local program="$1" version="$2" title="$3"
+            local tag="$program-$version"
+            shopt -s nullglob
+            local found=("files/$program-$version-"*)
+            [ "${#found[@]}" -gt 0 ] || return 0
+            if ! gh release view "$tag" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+              gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+                --title "$title" \
+                --notes "$title, built by the Build packages workflow. Each archive has a .sha256 file. Only ZeeZou should need these files."
+            fi
+            gh release upload "$tag" "${found[@]}" --repo "$GITHUB_REPOSITORY"
+            {
+              echo "### $title"
+              for sum in files/"$program-$version-"*.sha256; do
+                name=$(basename "$sum" .sha256)
+                echo "- \`$name\`: sha256 = \`$(cut -d' ' -f1 "$sum")\`"
+                echo "  url = https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/$name"
+              done
+            } >> "$GITHUB_STEP_SUMMARY"
+          }
+          if [ -n "$PHP_VERSION" ]; then publish php "$PHP_VERSION" "PHP $PHP_VERSION (static build)"; fi
+          if [ -n "$NGINX_VERSION" ]; then publish nginx "$NGINX_VERSION" "Nginx $NGINX_VERSION (static build)"; fi

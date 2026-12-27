@@ -22,6 +22,7 @@ jobs:
   build:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
+    container: ${{ matrix.container }}
     strategy:
       fail-fast: false
       matrix:
@@ -31,6 +32,7 @@ jobs:
             tests_must_pass: true
           - name: Linux (x86_64)
             os: ubuntu-latest
+            container: ubuntu:22.04
             tests_must_pass: false
           - name: macOS (Apple silicon)
             os: macos-latest
@@ -40,6 +42,17 @@ jobs:
             target: x86_64-apple-darwin
             tests_must_pass: false
     steps:
+      # Linux is built inside Ubuntu 22.04, so that the program runs on any system with glibc 2.35 or newer.
+      # A program built on a newer system asks for a newer glibc and fails on older ones.
+      - name: Tools for the Linux build
+        if: matrix.container != ''
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y build-essential curl ca-certificates git zip pkg-config \
+            libxkbcommon-dev libwayland-dev libx11-dev libxcb1-dev libgl1-mesa-dev
+          curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+
       - uses: actions/checkout@v4
 
       - name: Rust

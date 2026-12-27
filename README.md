@@ -124,9 +124,19 @@ Windows comes first, followed by Linux and macOS.
 
 More packages are listed in the [roadmap](ROADMAP.md).
 
+## System requirements
+
+| System | Needs | Status |
+|---|---|---|
+| Windows | Windows 10 or 11, 64-bit. Windows 7 and 8 do not work, because the tools it is built with and the programs it runs have dropped them. | Tried on Windows 11 only. A clean Windows machine has not been tried. |
+| Linux | 64-bit Intel or AMD (x86_64) with glibc 2.35 or newer, such as Ubuntu 22.04, Debian 12, or Fedora 36 and later. Older systems fail with a message about `GLIBC`. | Builds in GitHub Actions. Nobody has run it yet. |
+| macOS | Apple silicon or Intel. The oldest macOS version that works has not been checked. | Builds in GitHub Actions. Nobody has run it yet. |
+
+A GPU driver that supports Vulkan, Direct3D, or OpenGL is needed for the desktop app. The `zez` command does not need it.
+
 ## Releases
 
-Versions start at 0.0.1. A release is built by hand from GitHub Actions, and a version that was already built is refused. Each release has three downloads:
+Versions start at 0.0.1. A release is built by hand from GitHub Actions, and a version that was already built is refused. Each release has these downloads for Windows. Linux and macOS have a `portable.tar.gz` and an `update.zip` in the same style:
 
 | File | Use it to |
 |---|---|

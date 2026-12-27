@@ -166,8 +166,8 @@ fn node(app: &mut ZeezouApp, ui: &mut Ui, p: &Palette, entry: &Entry, depth: usi
 
 pub fn show(app: &mut ZeezouApp, ui: &mut Ui, p: &Palette) {
     let root = app.layout.root.clone();
-    let name = root.file_name().map_or_else(|| root.display().to_string(), |n| n.to_string_lossy().into_owned());
-    node(app, ui, p, &Entry { name, path: root, is_dir: true }, 0);
+    // The folder of ZeeZou is shown as "Computer", a name that anyone knows.
+    node(app, ui, p, &Entry { name: t("Computer"), path: root, is_dir: true }, 0);
 }
 
 /// The page of a folder: what is in it.

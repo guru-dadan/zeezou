@@ -30,6 +30,8 @@ const fn rgb(hex: u32) -> Color32 {
 pub const AMBER: Color32 = rgb(0xFFC63D);
 pub const ON_AMBER: Color32 = rgb(0x141C33);
 pub const ON_HEADER: Color32 = Color32::WHITE;
+/// The dot in the footer when only some of the services run. It is a mark beside text, not text.
+pub const WARN: Color32 = rgb(0xC77700);
 /// The background of an error message. White text on it has enough contrast in both themes.
 pub const ERROR_BG: Color32 = rgb(0xA31D1D);
 /// Smallest height of a button that a person must be able to hit.

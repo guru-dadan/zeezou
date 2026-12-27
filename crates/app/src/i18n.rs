@@ -239,6 +239,10 @@ const INDONESIAN: &[(&str, &str)] = &[
     ("You have the latest version.", "Anda memakai versi terbaru."),
     ("Could not check for updates: {}", "Tidak bisa memeriksa pembaruan: {}"),
     ("Check now", "Cek sekarang"),
+    ("Check for updates", "Cek pembaruan"),
+    ("Checking...", "Memeriksa..."),
+    ("Version {}", "Versi {}"),
+    ("Computer", "Komputer"),
     (
         "This asks github.com for the newest version. Nothing about you is sent.",
         "Ini bertanya ke github.com versi terbaru. Tidak ada data tentang Anda yang dikirim.",

@@ -72,12 +72,12 @@ jobs:
           if [ "$WINDOWS" = "true" ]; then platforms="$platforms windows-x86_64"; fi
           if [ "$LINUX" = "true" ]; then
             platforms="$platforms linux-x86_64"
-            unix+=('{"platform":"linux-x86_64","os":"ubuntu-latest","target":""}')
+            unix+=('{"platform":"linux-x86_64","os":"ubuntu-latest","target":"","container":"ubuntu:22.04"}')
           fi
           if [ "$MACOS" = "true" ]; then
             platforms="$platforms macos-aarch64 macos-x86_64"
-            unix+=('{"platform":"macos-aarch64","os":"macos-latest","target":""}')
-            unix+=('{"platform":"macos-x86_64","os":"macos-latest","target":"x86_64-apple-darwin"}')
+            unix+=('{"platform":"macos-aarch64","os":"macos-latest","target":"","container":""}')
+            unix+=('{"platform":"macos-x86_64","os":"macos-latest","target":"x86_64-apple-darwin","container":""}')
           fi
           if [ -z "$platforms" ]; then
             echo "::error::Tick at least one system to build."
@@ -163,12 +163,15 @@ jobs:
           name: files-windows-x86_64
           path: dist/*
           if-no-files-found: error
+          # The files only travel to the publish job, which needs them for minutes. One day is the shortest time.
+          retention-days: 1
 
   build-unix:
     name: Build for ${{ matrix.platform }}
     needs: check
     if: ${{ needs.check.outputs.unix != '[]' }}
     runs-on: ${{ matrix.os }}
+    container: ${{ matrix.container }}
     strategy:
       fail-fast: true
       # The list comes from the boxes ticked in Run workflow. The Intel Mac is built on the
@@ -180,15 +183,20 @@ jobs:
       PLATFORM: ${{ matrix.platform }}
       TARGET: ${{ matrix.target }}
     steps:
+      # Linux is built inside Ubuntu 22.04, so that the program runs on any system with glibc 2.35 or newer.
+      # A program built on a newer system asks for a newer glibc and fails on older ones.
+      - name: Tools for the Linux build
+        if: matrix.container != ''
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y build-essential curl ca-certificates git zip pkg-config \
+            libxkbcommon-dev libwayland-dev libx11-dev libxcb1-dev libgl1-mesa-dev
+          curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-
-      - name: Libraries the app needs on Linux
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libxkbcommon-dev libwayland-dev libx11-dev libxcb1-dev libgl1-mesa-dev
 
       - name: Add the Rust target
         if: matrix.target != ''
@@ -231,6 +239,8 @@ jobs:
           name: files-${{ matrix.platform }}
           path: dist/*
           if-no-files-found: error
+          # The files only travel to the publish job, which needs them for minutes. One day is the shortest time.
+          retention-days: 1
 
   release:
     name: Publish the release
@@ -265,8 +275,8 @@ jobs:
       # This fails when the tag or the release already exists, a second guard after the check job.
       - name: Create the release
         run: |
+          # The release is not marked as a pre-release here. Set that label by hand on GitHub when it fits.
           flags=(--generate-notes)
-          case "$VERSION" in 0.*) flags+=(--prerelease) ;; esac
           notes=$(cat <<'NOTES'
           Which file to download:
 

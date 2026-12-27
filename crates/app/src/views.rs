@@ -78,6 +78,24 @@ fn field(text: &mut String, width: f32) -> egui::TextEdit<'_> {
     egui::TextEdit::singleline(text).desired_width(width).margin(egui::Margin::symmetric(12, 11))
 }
 
+/// A box with a soft background around one group of settings.
+fn card(ui: &mut Ui, p: &Palette, width: f32, side_by_side: bool, add: impl FnOnce(&mut Ui)) {
+    Frame::new().fill(p.faint).stroke(Stroke::new(1.0, p.border)).corner_radius(12).inner_margin(16).show(ui, |ui| {
+        // The margin and the line are drawn outside the width that was asked for, so they are taken off.
+        ui.set_width(width - 34.0);
+        if side_by_side {
+            // Cards in a row have the same height.
+            ui.set_min_height(350.0);
+        }
+        ui.with_layout(egui::Layout::top_down(egui::Align::Min), add);
+    });
+}
+
+/// A button that is as wide as its text, also inside a column that stretches its children.
+fn small_button(ui: &mut Ui, enabled: bool, text: &str) -> bool {
+    ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| ui.add_enabled(enabled, plain(text))).inner.clicked()
+}
+
 fn plain(text: &str) -> Button<'static> {
     Button::new(text.to_string()).min_size(vec2(0.0, theme::TARGET))
 }
@@ -435,104 +453,113 @@ fn settings_page(app: &mut ZeezouApp, ui: &mut Ui, p: &Palette) {
         ui.add_enabled(false, egui::Checkbox::new(&mut false, label));
         ui.label(RichText::new(detail).size(13.0).color(p.muted));
     };
-    ui.columns(3, |cols| {
-        let ui = &mut cols[0];
-        ui.label(RichText::new(t("General")).size(19.0).color(p.text));
-        ui.label(t("Language"));
-        let mut language = app.settings.app.language.clone();
-        let language_before = language.clone();
-        ComboBox::from_id_salt("language")
-            .selected_text(match language.as_str() {
-                "en" => "English".to_string(),
-                "id" => "Bahasa Indonesia".to_string(),
-                _ => t("Same as Windows"),
-            })
-            .width(220.0)
-            .show_ui(ui, |ui| {
-                ui.selectable_value(&mut language, String::new(), t("Same as Windows"));
-                ui.selectable_value(&mut language, "en".to_string(), "English");
-                ui.selectable_value(&mut language, "id".to_string(), "Bahasa Indonesia");
-            });
-        if language != language_before {
-            app.set_language(&language);
-        }
-        ui.label(t("Theme"));
-        let mut theme_value =
-            if app.settings.app.theme.is_empty() { "light".to_string() } else { app.settings.app.theme.clone() };
-        let before = theme_value.clone();
-        ComboBox::from_id_salt("theme")
-            .selected_text(match theme_value.as_str() {
-                "system" => t("Same as system"),
-                "dark" => t("Dark"),
-                _ => t("Light"),
-            })
-            .width(220.0)
-            .show_ui(ui, |ui| {
-                ui.selectable_value(&mut theme_value, "system".to_string(), t("Same as system"));
-                ui.selectable_value(&mut theme_value, "light".to_string(), t("Light"));
-                ui.selectable_value(&mut theme_value, "dark".to_string(), t("Dark"));
-            });
-        if theme_value != before {
-            ui.ctx().set_theme(theme::preference(&theme_value));
-            app.settings.app.theme = theme_value;
-            if let Err(e) = app.layout.save_settings(&app.settings) {
-                app.say(false, format!("{e:#}"));
+    // Three cards side by side when there is room, and one under the other when there is not.
+    let wide = ui.available_width() >= 812.0;
+    let width = if wide { (ui.available_width() - 32.0) / 3.0 } else { ui.available_width() };
+    let layout =
+        if wide { egui::Layout::left_to_right(egui::Align::Min) } else { egui::Layout::top_down(egui::Align::Min) };
+    ui.with_layout(layout, |ui| {
+        ui.spacing_mut().item_spacing = vec2(16.0, 16.0);
+        card(ui, p, width, wide, |ui| {
+            ui.label(RichText::new(t("General")).size(19.0).color(p.text));
+            ui.label(t("Language"));
+            let mut language = app.settings.app.language.clone();
+            let language_before = language.clone();
+            ComboBox::from_id_salt("language")
+                .selected_text(match language.as_str() {
+                    "en" => "English".to_string(),
+                    "id" => "Bahasa Indonesia".to_string(),
+                    _ => t("Same as Windows"),
+                })
+                .width(220.0)
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut language, String::new(), t("Same as Windows"));
+                    ui.selectable_value(&mut language, "en".to_string(), "English");
+                    ui.selectable_value(&mut language, "id".to_string(), "Bahasa Indonesia");
+                });
+            if language != language_before {
+                app.set_language(&language);
             }
-        }
-        let mut sign_in = app.sign_in;
-        if ui.checkbox(&mut sign_in, t("Open ZeeZou when the computer starts")).changed() {
-            app.set_sign_in(sign_in);
-        }
-        let mut to_tray = app.settings.app.close_to_tray;
-        if ui.checkbox(&mut to_tray, t("Keep ZeeZou in the tray when the window is closed")).changed() {
-            app.set_close_to_tray(to_tray);
-        }
-        let mut auto_start = app.settings.app.auto_start;
-        if ui.checkbox(&mut auto_start, t("Start services when ZeeZou opens")).changed() {
-            app.set_auto_start(auto_start);
-        }
-
-        let ui = &mut cols[1];
-        ui.label(RichText::new(t("Sites")).size(19.0).color(p.text));
-        ui.label(t("Web port"));
-        ui.add(field(&mut app.port_text, 120.0));
-        if ui.add(plain(&t("Save port"))).clicked() {
-            match app.port_text.trim().parse::<u16>() {
-                Ok(port) if port >= 1024 => {
-                    app.settings.ports.http = port;
-                    match app.layout.save_settings(&app.settings) {
-                        Ok(()) => {
-                            app.refresh();
-                            let later = if app.overview.running {
-                                t(" Stop and start the services to use it.")
-                            } else {
-                                String::new()
-                            };
-                            app.say(true, tf("The web port is {}.{}", &[&port.to_string(), &later]));
-                        }
-                        Err(e) => app.say(false, format!("{e:#}")),
-                    }
+            ui.label(t("Theme"));
+            let mut theme_value =
+                if app.settings.app.theme.is_empty() { "light".to_string() } else { app.settings.app.theme.clone() };
+            let before = theme_value.clone();
+            ComboBox::from_id_salt("theme")
+                .selected_text(match theme_value.as_str() {
+                    "system" => t("Same as system"),
+                    "dark" => t("Dark"),
+                    _ => t("Light"),
+                })
+                .width(220.0)
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut theme_value, "system".to_string(), t("Same as system"));
+                    ui.selectable_value(&mut theme_value, "light".to_string(), t("Light"));
+                    ui.selectable_value(&mut theme_value, "dark".to_string(), t("Dark"));
+                });
+            if theme_value != before {
+                ui.ctx().set_theme(theme::preference(&theme_value));
+                app.settings.app.theme = theme_value;
+                if let Err(e) = app.layout.save_settings(&app.settings) {
+                    app.say(false, format!("{e:#}"));
                 }
-                _ => app.say(false, t("Use a number from 1024 to 65535 for the web port.")),
             }
-        }
-        later(ui, &t("Site addresses ending in .test"), &t("Needs admin rights. Planned for version 0.5."));
-        later(ui, &t("Use HTTPS"), &t("Needs admin rights. Planned for version 0.5."));
+            let mut sign_in = app.sign_in;
+            if ui.checkbox(&mut sign_in, t("Open ZeeZou when the computer starts")).changed() {
+                app.set_sign_in(sign_in);
+            }
+            let mut to_tray = app.settings.app.close_to_tray;
+            if ui.checkbox(&mut to_tray, t("Keep ZeeZou in the tray when the window is closed")).changed() {
+                app.set_close_to_tray(to_tray);
+            }
+            let mut auto_start = app.settings.app.auto_start;
+            if ui.checkbox(&mut auto_start, t("Start services when ZeeZou opens")).changed() {
+                app.set_auto_start(auto_start);
+            }
+        });
 
-        let ui = &mut cols[2];
-        ui.label(RichText::new(t("Files and updates")).size(19.0).color(p.text));
-        later(ui, &t("Open files with another editor"), &t("Coming soon."));
-        let mut check = app.settings.app.check_updates;
-        if ui.checkbox(&mut check, t("Check for updates automatically")).changed() {
-            app.set_check_updates(check);
-        }
-        ui.label(
-            RichText::new(t("This asks github.com for the newest version. Nothing about you is sent."))
-                .size(13.0)
-                .color(p.muted),
-        );
-        if ui.add_enabled(!app.checking, plain(&t("Check now"))).clicked() {
-            app.check_updates(ui.ctx(), true);
-        }
+        card(ui, p, width, wide, |ui| {
+            ui.label(RichText::new(t("Sites")).size(19.0).color(p.text));
+            ui.label(t("Web port"));
+            ui.add(field(&mut app.port_text, 120.0));
+            if small_button(ui, true, &t("Save port")) {
+                match app.port_text.trim().parse::<u16>() {
+                    Ok(port) if port >= 1024 => {
+                        app.settings.ports.http = port;
+                        match app.layout.save_settings(&app.settings) {
+                            Ok(()) => {
+                                app.refresh();
+                                let later = if app.overview.running {
+                                    t(" Stop and start the services to use it.")
+                                } else {
+                                    String::new()
+                                };
+                                app.say(true, tf("The web port is {}.{}", &[&port.to_string(), &later]));
+                            }
+                            Err(e) => app.say(false, format!("{e:#}")),
+                        }
+                    }
+                    _ => app.say(false, t("Use a number from 1024 to 65535 for the web port.")),
+                }
+            }
+            later(ui, &t("Site addresses ending in .test"), &t("Needs admin rights. Planned for version 0.5."));
+            later(ui, &t("Use HTTPS"), &t("Needs admin rights. Planned for version 0.5."));
+        });
+
+        card(ui, p, width, wide, |ui| {
+            ui.label(RichText::new(t("Files and updates")).size(19.0).color(p.text));
+            later(ui, &t("Open files with another editor"), &t("Coming soon."));
+            let mut check = app.settings.app.check_updates;
+            if ui.checkbox(&mut check, t("Check for updates automatically")).changed() {
+                app.set_check_updates(check);
+            }
+            ui.label(
+                RichText::new(t("This asks github.com for the newest version. Nothing about you is sent."))
+                    .size(13.0)
+                    .color(p.muted),
+            );
+            if small_button(ui, !app.checking, &t("Check now")) {
+                app.check_updates(ui.ctx(), true);
+            }
+        });
     });
 }
