@@ -41,6 +41,9 @@ fn main() {
     }
     #[allow(unused_mut)]
     let mut size = [1100.0, 760.0];
+    // The window opens maximized. Its size above is where it goes when it is made smaller.
+    #[allow(unused_mut)]
+    let mut maximized = true;
     // Debug builds: ZEZ_APP_SIZE=760x560 sets the size of the window, for pictures.
     #[cfg(debug_assertions)]
     if let Some(wanted) = std::env::var("ZEZ_APP_SIZE").ok().and_then(|t| {
@@ -48,12 +51,15 @@ fn main() {
         Some([w.parse().ok()?, h.parse().ok()?])
     }) {
         size = wanted;
+        // A picture is taken at the size that was asked for.
+        maximized = false;
     }
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("ZeeZou")
             .with_icon(egui::IconData { rgba: icon::render(64, icon::Dot::None), width: 64, height: 64 })
             .with_inner_size(size)
+            .with_maximized(maximized)
             .with_min_inner_size([760.0, 520.0]),
         // The app keeps nothing outside its own folder.
         persist_window: false,

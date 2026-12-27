@@ -430,6 +430,10 @@ pub fn restart(exe: &Path) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    /// The names of the two programs on this system.
+    const ZEZ: &str = if cfg!(windows) { "zez.exe" } else { "zez" };
+    const ZEEZOU: &str = if cfg!(windows) { "zeezou.exe" } else { "zeezou" };
+
     use std::io::{Read, Write};
     use std::net::TcpListener;
 
@@ -601,7 +605,7 @@ mod tests {
 
     #[test]
     fn a_download_that_matches_its_checksum_is_kept() {
-        let update = zip_of(&[("zez.exe", b"x"), ("zeezou.exe", b"y")]);
+        let update = zip_of(&[(ZEZ, b"x"), (ZEEZOU, b"y")]);
         let name = asset_name("0.0.2");
         let sums = format!("{}  {name}\n{}  other.zip\n", sha(&update), "0".repeat(64));
         let base = serve_routes(vec![
@@ -616,7 +620,7 @@ mod tests {
 
     #[test]
     fn a_download_that_does_not_match_is_thrown_away() {
-        let update = zip_of(&[("zez.exe", b"x")]);
+        let update = zip_of(&[(ZEZ, b"x")]);
         let name = asset_name("0.0.2");
         let sums = format!("{}  {name}\n", "0".repeat(64));
         let base = serve_routes(vec![
@@ -654,10 +658,9 @@ mod tests {
     fn only_what_belongs_to_zeezou_is_unpacked() {
         let dir = folder("unpack");
         let good = dir.join("good.zip");
-        fs::write(&good, zip_of(&[("zez.exe", b"1"), ("zeezou.exe", b"2"), ("packages/php-8.4.30.toml", b"name")]))
-            .unwrap();
+        fs::write(&good, zip_of(&[(ZEZ, b"1"), (ZEEZOU, b"2"), ("packages/php-8.4.30.toml", b"name")])).unwrap();
         unpack(&good, &dir.join("good")).unwrap();
-        assert_eq!(fs::read(dir.join("good/zeezou.exe")).unwrap(), b"2");
+        assert_eq!(fs::read(dir.join("good").join(ZEEZOU)).unwrap(), b"2");
         assert_eq!(fs::read(dir.join("good/packages/php-8.4.30.toml")).unwrap(), b"name");
 
         for (label, strange) in [
@@ -672,15 +675,15 @@ mod tests {
             ("data", "data/mysql/x"),
         ] {
             let bad = dir.join("bad.zip");
-            fs::write(&bad, zip_of(&[("zez.exe", b"1"), ("zeezou.exe", b"2"), (strange, b"x")])).unwrap();
+            fs::write(&bad, zip_of(&[(ZEZ, b"1"), (ZEEZOU, b"2"), (strange, b"x")])).unwrap();
             let error = unpack(&bad, &dir.join("bad")).unwrap_err().to_string();
             assert!(error.contains("should not"), "{label}: {error}");
             assert!(!dir.join("bad").join("evil.exe").exists());
         }
         // Without both programs it is not an update.
         let half = dir.join("half.zip");
-        fs::write(&half, zip_of(&[("zez.exe", b"1")])).unwrap();
-        assert!(unpack(&half, &dir.join("half")).unwrap_err().to_string().contains("no zeezou.exe"));
+        fs::write(&half, zip_of(&[(ZEZ, b"1")])).unwrap();
+        assert!(unpack(&half, &dir.join("half")).unwrap_err().to_string().contains(&format!("no {ZEEZOU}")));
         assert!(unpack(&dir.join("missing.zip"), &dir.join("m")).is_err());
         let _ = fs::remove_dir_all(dir);
     }
@@ -695,19 +698,19 @@ mod tests {
         fs::create_dir_all(new.join("packages")).unwrap();
         // A real running program: Windows must allow the rename, and must not allow the delete.
         let ping = Path::new(&std::env::var("SystemRoot").unwrap()).join("System32/PING.EXE");
-        fs::copy(&ping, exe_dir_file(&exe_dir, "zeezou.exe")).unwrap();
-        let mut running = Command::new(exe_dir.join("zeezou.exe"))
+        fs::copy(&ping, exe_dir_file(&exe_dir, ZEEZOU)).unwrap();
+        let mut running = Command::new(exe_dir.join(ZEEZOU))
             .args(["-n", "60", "127.0.0.1"])
             .creation_flags(0x0800_0000)
             .stdout(Stdio::null())
             .spawn()
             .unwrap();
-        assert!(fs::remove_file(exe_dir.join("zeezou.exe")).is_err(), "a running program cannot be deleted");
-        fs::write(exe_dir.join("zez.exe"), b"old zez").unwrap();
+        assert!(fs::remove_file(exe_dir.join(ZEEZOU)).is_err(), "a running program cannot be deleted");
+        fs::write(exe_dir.join(ZEZ), b"old zez").unwrap();
         fs::write(packages.join("php-8.4.29.toml"), b"old manifest").unwrap();
         fs::write(packages.join("my-own.toml"), b"mine").unwrap();
-        fs::write(new.join("zeezou.exe"), b"new app").unwrap();
-        fs::write(new.join("zez.exe"), b"new zez").unwrap();
+        fs::write(new.join(ZEEZOU), b"new app").unwrap();
+        fs::write(new.join(ZEZ), b"new zez").unwrap();
         fs::write(new.join("packages/php-8.4.29.toml"), b"new manifest").unwrap();
         fs::write(new.join("packages/php-8.5.1.toml"), b"added").unwrap();
 
@@ -715,9 +718,9 @@ mod tests {
         let _ = running.kill();
         let _ = running.wait();
         done.unwrap();
-        assert_eq!(fs::read(exe_dir.join("zeezou.exe")).unwrap(), b"new app");
-        assert_eq!(fs::read(exe_dir.join("zez.exe")).unwrap(), b"new zez");
-        assert!(exe_dir.join("zeezou.exe.old").is_file() && exe_dir.join("zez.exe.old").is_file());
+        assert_eq!(fs::read(exe_dir.join(ZEEZOU)).unwrap(), b"new app");
+        assert_eq!(fs::read(exe_dir.join(ZEZ)).unwrap(), b"new zez");
+        assert!(exe_dir.join(format!("{ZEEZOU}.old")).is_file() && exe_dir.join(format!("{ZEZ}.old")).is_file());
         assert_eq!(fs::read(packages.join("php-8.4.29.toml")).unwrap(), b"new manifest");
         assert_eq!(fs::read(packages.join("php-8.5.1.toml")).unwrap(), b"added");
         assert_eq!(fs::read(packages.join("my-own.toml")).unwrap(), b"mine", "a manifest of the person stays");
@@ -728,7 +731,7 @@ mod tests {
         fs::create_dir_all(dir.join("temp/update-0.0.2")).unwrap();
         fs::create_dir_all(dir.join("temp/other")).unwrap();
         cleanup(&layout, &exe_dir);
-        assert!(!exe_dir.join("zeezou.exe.old").exists() && !exe_dir.join("zez.exe.old").exists());
+        assert!(!exe_dir.join(format!("{ZEEZOU}.old")).exists() && !exe_dir.join(format!("{ZEZ}.old")).exists());
         assert!(!dir.join("temp/update-0.0.2").exists() && dir.join("temp/other").exists());
         let _ = fs::remove_dir_all(dir);
     }
@@ -745,19 +748,19 @@ mod tests {
         let (exe_dir, packages, new) = (dir.join("app"), dir.join("app/packages"), dir.join("new"));
         fs::create_dir_all(&packages).unwrap();
         fs::create_dir_all(new.join("packages")).unwrap();
-        fs::write(exe_dir.join("zeezou.exe"), b"old app").unwrap();
-        fs::write(exe_dir.join("zez.exe"), b"old zez").unwrap();
-        fs::write(new.join("zeezou.exe"), b"new app").unwrap();
-        fs::write(new.join("zez.exe"), b"new zez").unwrap();
+        fs::write(exe_dir.join(ZEEZOU), b"old app").unwrap();
+        fs::write(exe_dir.join(ZEZ), b"old zez").unwrap();
+        fs::write(new.join(ZEEZOU), b"new app").unwrap();
+        fs::write(new.join(ZEZ), b"new zez").unwrap();
         // A leftover that cannot be removed: a folder with something in it, where zez.exe.old must go.
-        fs::create_dir_all(exe_dir.join("zez.exe.old")).unwrap();
-        fs::write(exe_dir.join("zez.exe.old/stuck"), b"x").unwrap();
+        fs::create_dir_all(exe_dir.join(format!("{ZEZ}.old"))).unwrap();
+        fs::write(exe_dir.join(format!("{ZEZ}.old")).join("stuck"), b"x").unwrap();
 
         let error = format!("{:#}", install_files(&exe_dir, &packages, &new).unwrap_err());
         assert!(error.contains("the old version is back"), "{error}");
-        assert_eq!(fs::read(exe_dir.join("zeezou.exe")).unwrap(), b"old app", "the first program was put back");
-        assert_eq!(fs::read(exe_dir.join("zez.exe")).unwrap(), b"old zez");
-        assert!(!exe_dir.join("zeezou.exe.old").exists());
+        assert_eq!(fs::read(exe_dir.join(ZEEZOU)).unwrap(), b"old app", "the first program was put back");
+        assert_eq!(fs::read(exe_dir.join(ZEZ)).unwrap(), b"old zez");
+        assert!(!exe_dir.join(format!("{ZEEZOU}.old")).exists());
         let _ = fs::remove_dir_all(dir);
     }
 
@@ -775,7 +778,7 @@ mod tests {
         let dir = folder("older");
         let layout = Layout { root: dir.clone() };
         let latest = Latest { version: "0.0.1".into(), url: String::new() };
-        let error = apply_from("http://127.0.0.1:1", &layout, &dir.join("zeezou.exe"), &latest, "0.0.1").unwrap_err();
+        let error = apply_from("http://127.0.0.1:1", &layout, &dir.join(ZEEZOU), &latest, "0.0.1").unwrap_err();
         assert!(error.to_string().contains("already version 0.0.1"), "{error}");
         assert!(!dir.join("temp").exists(), "nothing was started");
         let _ = fs::remove_dir_all(dir);

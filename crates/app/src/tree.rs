@@ -3,11 +3,13 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use eframe::egui::{self, Color32, RichText, ScrollArea, Sense, Shape, Stroke, Ui, vec2};
+use eframe::egui::{
+    self, Button, Color32, Key, Modifiers, RichText, ScrollArea, Sense, Shape, Stroke, TextEdit, TextStyle, Ui, vec2,
+};
 
 use crate::app::{View, ZeezouApp};
 use crate::i18n::{t, tf};
-use crate::theme::Palette;
+use crate::theme::{self, Palette};
 use crate::widgets;
 
 #[derive(Clone)]
@@ -40,6 +42,46 @@ fn read_entries(dir: &Path) -> Vec<Entry> {
 
 pub fn entries(app: &mut ZeezouApp, dir: &Path) -> Vec<Entry> {
     app.dir_cache.entry(dir.to_path_buf()).or_insert_with(|| read_entries(dir)).clone()
+}
+
+/// The file that the page shows, and what is typed in it.
+#[derive(Default)]
+pub struct OpenFile {
+    /// What is in the box. Line ends are \n here.
+    pub text: String,
+    /// What was read from the disk, in the same form.
+    pub disk: String,
+    /// The file used \r\n, and gets it back when it is saved.
+    crlf: bool,
+    /// The whole file is text that can be changed here.
+    pub editable: bool,
+}
+
+impl OpenFile {
+    pub fn load(path: &Path) -> OpenFile {
+        let small = fs::metadata(path).is_ok_and(|m| m.len() <= MOST_BYTES);
+        if small
+            && let Ok(bytes) = fs::read(path)
+            && !bytes.contains(&0)
+            && let Ok(text) = String::from_utf8(bytes)
+        {
+            let crlf = text.contains("\r\n");
+            let text = if crlf { text.replace("\r\n", "\n") } else { text };
+            return OpenFile { disk: text.clone(), text, crlf, editable: true };
+        }
+        // A big file, or one that is not text, is only shown.
+        let shown = read_text(path);
+        OpenFile { disk: shown.clone(), text: shown, crlf: false, editable: false }
+    }
+
+    pub fn dirty(&self) -> bool {
+        self.editable && self.text != self.disk
+    }
+
+    /// The text as it is written to the disk.
+    pub fn to_disk(&self) -> String {
+        if self.crlf { self.text.replace('\n', "\r\n") } else { self.text.clone() }
+    }
 }
 
 /// The text of a file, or why it cannot be shown.
@@ -187,15 +229,120 @@ pub fn folder_page(app: &mut ZeezouApp, ui: &mut Ui, p: &Palette, dir: &Path) {
     }
 }
 
-/// The page of a file: its text, in a dark box.
+/// The page of a file: its text in a dark box. A text file can be changed here and saved.
 pub fn file_page(app: &mut ZeezouApp, ui: &mut Ui, p: &Palette, path: &Path) {
     let title = path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-    ui.label(RichText::new(title).size(26.0).color(p.text));
-    let text = app.file_text.clone();
-    egui::Frame::new().fill(p.code_bg).corner_radius(10).inner_margin(18).show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        ScrollArea::both().auto_shrink([false, true]).show(ui, |ui| {
-            ui.label(RichText::new(text).monospace().color(p.code_text));
+    let (mut save, mut revert) = (false, false);
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(title).size(26.0).color(p.text));
+        if app.file.dirty() {
+            ui.label(RichText::new(t("Unsaved changes")).color(p.muted));
+        }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let dirty = app.file.dirty();
+            if app.file.editable {
+                save = ui.add_enabled(dirty, crate::views::primary(&t("Save"))).clicked();
+                revert = ui.add_enabled(dirty, Button::new(t("Revert")).min_size(vec2(0.0, theme::TARGET))).clicked();
+            }
+            if ui.add(Button::new(t("Open in editor")).min_size(vec2(0.0, theme::TARGET))).clicked() {
+                app.open_file(path);
+            }
         });
     });
+    if app.file.editable && app.file.dirty() && ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::S)) {
+        save = true;
+    }
+    if !app.file.editable {
+        ui.label(
+            RichText::new(t(
+                "This file is only shown. It is too big, or it is not text, so it cannot be changed here.",
+            ))
+            .color(p.muted),
+        );
+    } else if path.starts_with(app.layout.config()) {
+        ui.label(
+            RichText::new(t(
+                "ZeeZou writes this file again each time the services start, so changes made here do not last.",
+            ))
+            .color(p.muted),
+        );
+    }
+    let height = (ui.available_height() - 36.0).max(120.0);
+    egui::Frame::new().fill(p.code_bg).corner_radius(10).inner_margin(14).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.set_height(height - 28.0);
+        // Selected text is light on a dark box, so the selection must be dark too.
+        ui.visuals_mut().selection.bg_fill = Color32::from_rgb(0x3A, 0x4F, 0x8C);
+        ScrollArea::both().auto_shrink([false, false]).show(ui, |ui| {
+            if app.file.editable {
+                let rows = ((height - 28.0) / ui.text_style_height(&TextStyle::Monospace)).max(6.0) as usize;
+                ui.add(
+                    TextEdit::multiline(&mut app.file.text)
+                        .code_editor()
+                        .text_color(p.code_text)
+                        .frame(egui::Frame::new())
+                        .desired_width(f32::INFINITY)
+                        .desired_rows(rows),
+                );
+            } else {
+                ui.label(RichText::new(&app.file.text).monospace().color(p.code_text));
+            }
+        });
+    });
+    if revert {
+        app.file.text = app.file.disk.clone();
+    }
+    if save {
+        app.save_file();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("zez-tree-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn a_text_file_can_be_edited_and_keeps_its_line_ends() {
+        let dir = scratch("edit");
+        let path = dir.join("index.php");
+        fs::write(&path, "one\r\ntwo\r\n").unwrap();
+        let mut file = OpenFile::load(&path);
+        assert!(file.editable && !file.dirty());
+        // The box has plain \n, so that the cursor and the lines behave in the editor.
+        assert_eq!(file.text, "one\ntwo\n");
+        file.text.push_str("three\n");
+        assert!(file.dirty());
+        assert_eq!(file.to_disk(), "one\r\ntwo\r\nthree\r\n");
+        // A file with \n stays with \n.
+        let unix = dir.join("a.txt");
+        fs::write(&unix, "x\ny\n").unwrap();
+        assert_eq!(OpenFile::load(&unix).to_disk(), "x\ny\n");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_file_that_is_not_text_or_is_too_big_is_only_shown() {
+        let dir = scratch("shown");
+        let binary = dir.join("a.bin");
+        fs::write(&binary, [0u8, 159, 146, 150]).unwrap();
+        let file = OpenFile::load(&binary);
+        assert!(!file.editable && !file.dirty());
+        let not_utf8 = dir.join("b.txt");
+        fs::write(&not_utf8, [b'a', 0xE9, b'b']).unwrap();
+        assert!(!OpenFile::load(&not_utf8).editable);
+        let big = dir.join("c.log");
+        fs::write(&big, vec![b'x'; MOST_BYTES as usize + 10]).unwrap();
+        let file = OpenFile::load(&big);
+        assert!(!file.editable);
+        // What is only shown is never "changed", so it can never be saved over the real file.
+        assert!(!file.dirty());
+        fs::remove_dir_all(&dir).unwrap();
+    }
 }

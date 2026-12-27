@@ -94,6 +94,31 @@ fn run_action(app: &mut ZeezouApp, ctx: &egui::Context, action: &str) {
         "backup" => app.backup(ctx),
         "language" => app.set_language(rest),
         "signin" => app.set_sign_in(rest == "on"),
+        // Types text in the file that is open (\n is a new line), and saves it.
+        "typefile" => app.file.text = rest.replace("\\n", "\n"),
+        "savefile" => {
+            app.save_file();
+        }
+        // The close button of the window, or Quit in the tray, and then the answer to the question: save, discard, or stay.
+        "quitasking" => app.quit_asking(ctx),
+        "leave" => app.resolve_leave(
+            ctx,
+            match rest {
+                "save" => crate::app::Choice::Save,
+                "discard" => crate::app::Choice::Discard,
+                _ => crate::app::Choice::Stay,
+            },
+        ),
+        // Tries to go to another page, as a click in the sidebar would.
+        "goto" => app.go(match rest {
+            "settings" => View::Settings,
+            _ => View::Services,
+        }),
+        // Types this in the field for the editor in Settings and saves it.
+        "editor" => {
+            app.editor_text = rest.to_string();
+            app.save_editor();
+        }
         // Saves the icon of the tray and of the window as pictures in the folder that is named.
         "icon" => {
             for (name, dot) in

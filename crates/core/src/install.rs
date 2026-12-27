@@ -23,7 +23,8 @@ pub fn install_manifest(layout: &Layout, m: &Manifest) -> Result<()> {
     }
     let downloads = layout.root.join("downloads");
     fs::create_dir_all(&downloads)?;
-    let archive = downloads.join(format!("{}-{}.zip", m.name, m.version));
+    // The name says nothing about the format. It is found from the first bytes, because the sources differ.
+    let archive = downloads.join(format!("{}-{}.archive", m.name, m.version));
     println!("Downloading {} {}...", m.name, m.version);
     download(m, &archive)?;
 
@@ -83,8 +84,62 @@ fn download(m: &Manifest, to: &Path) -> Result<()> {
     bail!("could not download {} {}:\n  {}", m.name, m.version, problems.join("\n  "))
 }
 
-/// Extracts a ZIP. A single top folder, as in the Nginx and MySQL archives, is removed.
+/// Extracts a ZIP or a .tar.gz, which is told apart by its first bytes.
 fn extract(archive: &Path, to: &Path) -> Result<()> {
+    let mut magic = [0u8; 2];
+    File::open(archive)?.read_exact(&mut magic).context("the download is empty")?;
+    match magic {
+        [0x1f, 0x8b] => extract_tar_gz(archive, to),
+        [b'P', b'K'] => extract_zip(archive, to),
+        _ => bail!("the download is not a ZIP or a .tar.gz file"),
+    }
+}
+
+/// Lets a person and the group read and run what the archive says is a program. Windows has no such bit.
+fn set_mode(path: &Path, mode: Option<u32>) -> Result<()> {
+    #[cfg(unix)]
+    if let Some(mode) = mode {
+        use std::os::unix::fs::PermissionsExt;
+        // The owner can always read and write what was unpacked, so that it can be updated and removed.
+        fs::set_permissions(path, fs::Permissions::from_mode((mode & 0o777) | 0o600))?;
+    }
+    #[cfg(not(unix))]
+    let _ = (path, mode);
+    Ok(())
+}
+
+/// Extracts a .tar.gz. A single top folder is removed, as for a ZIP.
+fn extract_tar_gz(archive: &Path, to: &Path) -> Result<()> {
+    let mut names = Vec::new();
+    crate::targz::walk(File::open(archive)?, |entry, _| {
+        names.push((entry.path.clone(), entry.is_dir));
+        Ok(())
+    })?;
+    let top = common_top(&names);
+    fs::create_dir_all(to)?;
+    crate::targz::walk(File::open(archive)?, |entry, data| {
+        let relative = match &top {
+            Some(top) => entry.path.strip_prefix(top)?,
+            None => entry.path.as_path(),
+        };
+        if relative.as_os_str().is_empty() {
+            return Ok(());
+        }
+        let out = to.join(relative);
+        if entry.is_dir {
+            fs::create_dir_all(&out)?;
+        } else {
+            if let Some(parent) = out.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            std::io::copy(data, &mut File::create(&out)?)?;
+        }
+        set_mode(&out, Some(entry.mode))
+    })
+}
+
+/// Extracts a ZIP. A single top folder, as in the Nginx and MySQL archives, is removed.
+fn extract_zip(archive: &Path, to: &Path) -> Result<()> {
     let mut zip = zip::ZipArchive::new(File::open(archive)?).context("not a ZIP file")?;
     let mut names = Vec::with_capacity(zip.len());
     for i in 0..zip.len() {
@@ -107,7 +162,10 @@ fn extract(archive: &Path, to: &Path) -> Result<()> {
         if let Some(parent) = out.parent() {
             fs::create_dir_all(parent)?;
         }
-        std::io::copy(&mut zip.by_index(i)?, &mut File::create(&out)?)?;
+        let mut entry = zip.by_index(i)?;
+        let mode = entry.unix_mode();
+        std::io::copy(&mut entry, &mut File::create(&out)?)?;
+        set_mode(&out, mode)?;
     }
     Ok(())
 }
@@ -129,6 +187,49 @@ mod tests {
 
     fn names(list: &[&str]) -> Vec<(PathBuf, bool)> {
         list.iter().map(|n| (PathBuf::from(n), n.ends_with('/'))).collect()
+    }
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("zez-install-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn a_tar_gz_is_unpacked_without_its_top_folder() {
+        let dir = scratch("targz");
+        let archive = dir.join("a.archive");
+        fs::write(
+            &archive,
+            crate::targz::testing::archive(&[
+                ("nginx-1.0/", b'5', b"", 0o755),
+                ("nginx-1.0/nginx", b'0', b"program", 0o755),
+                ("nginx-1.0/conf/", b'5', b"", 0o755),
+                ("nginx-1.0/conf/mime.types", b'0', b"types", 0o644),
+            ]),
+        )
+        .unwrap();
+        let to = dir.join("out");
+        extract(&archive, &to).unwrap();
+        assert_eq!(fs::read(to.join("nginx")).unwrap(), b"program");
+        assert_eq!(fs::read(to.join("conf").join("mime.types")).unwrap(), b"types");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(fs::metadata(to.join("nginx")).unwrap().permissions().mode() & 0o777, 0o755);
+        }
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_download_that_is_neither_a_zip_nor_a_tar_gz_is_refused() {
+        let dir = scratch("neither");
+        let archive = dir.join("a.archive");
+        fs::write(&archive, b"<html>an error page</html>").unwrap();
+        let error = format!("{:#}", extract(&archive, &dir.join("out")).unwrap_err());
+        assert!(error.contains("not a ZIP or a .tar.gz"), "{error}");
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

@@ -255,6 +255,29 @@ fn sign_in_command() -> Option<String> {
 }
 
 /// Windows opens this app when the user signs in.
+/// Cleans what a person typed as the editor: no spaces around it, and no quotes, as Explorer adds them
+/// when a path is copied. A path must be a file that exists. A bare name such as `code` is looked up
+/// by the system when it is used. `None` is a path that does not exist.
+pub fn clean_editor(text: &str) -> Option<String> {
+    let text = text.trim().trim_matches('"').trim();
+    let is_path = text.contains(['/', '\\']);
+    (text.is_empty() || !is_path || std::path::Path::new(text).is_file()).then(|| text.to_string())
+}
+
+/// Opens a file or a folder. With an editor, that program gets the path. Without one, the system picks.
+pub fn open_path(path: &std::path::Path, editor: &str) -> std::io::Result<()> {
+    let opener = if !editor.is_empty() {
+        editor
+    } else if cfg!(windows) {
+        "explorer.exe"
+    } else if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
+    std::process::Command::new(opener).arg(path).spawn().map(|_| ())
+}
+
 pub fn sign_in_enabled() -> bool {
     sign_in_command().is_some_and(|command| sys::registry_get(sys::RUN_KEY, SIGN_IN_NAME).as_deref() == Some(&command))
 }
@@ -378,7 +401,55 @@ pub fn spawn(ctx: &egui::Context, layout: &Layout, job: Job, tx: &Sender<Done>) 
 
 #[cfg(test)]
 mod tests {
-    use super::for_the_app;
+    use super::{clean_editor, for_the_app, open_path};
+
+    #[test]
+    fn the_editor_is_cleaned_and_a_missing_file_is_refused() {
+        assert_eq!(clean_editor("  code  ").as_deref(), Some("code"));
+        assert_eq!(clean_editor("").as_deref(), Some(""));
+        let here = std::env::current_exe().unwrap();
+        let typed = format!("  \"{}\"  ", here.display());
+        assert_eq!(clean_editor(&typed).as_deref(), Some(here.to_str().unwrap()));
+        assert_eq!(clean_editor("C:/nowhere/at/all/editor.exe"), None);
+    }
+
+    /// A stand-in editor that writes down the file that it was given.
+    #[cfg(windows)]
+    fn stand_in_editor(dir: &std::path::Path, log: &std::path::Path) -> std::path::PathBuf {
+        let editor = dir.join("editor.bat");
+        std::fs::write(&editor, format!("@echo %~1>> \"{}\"\r\n", log.display())).unwrap();
+        editor
+    }
+
+    #[cfg(unix)]
+    fn stand_in_editor(dir: &std::path::Path, log: &std::path::Path) -> std::path::PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let editor = dir.join("editor.sh");
+        std::fs::write(&editor, format!("#!/bin/sh\necho \"$1\" >> '{}'\n", log.display())).unwrap();
+        std::fs::set_permissions(&editor, std::fs::Permissions::from_mode(0o755)).unwrap();
+        editor
+    }
+
+    #[test]
+    fn a_file_is_given_to_the_editor_that_was_chosen() {
+        let dir = std::env::temp_dir().join(format!("zez-editor-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let log = dir.join("log.txt");
+        let editor = stand_in_editor(&dir, &log);
+        let target = dir.join("some file.php");
+        open_path(&target, editor.to_str().unwrap()).unwrap();
+        // The editor runs on its own, so wait for it, but not for long.
+        let started = std::time::Instant::now();
+        while !log.exists() && started.elapsed() < std::time::Duration::from_secs(10) {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        assert_eq!(std::fs::read_to_string(&log).unwrap().trim(), target.to_str().unwrap());
+        // A program that is not there is an error that can be shown.
+        assert!(open_path(&target, "C:/nowhere/at/all/editor.exe").is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn a_command_hint_becomes_a_pointer_to_packages() {

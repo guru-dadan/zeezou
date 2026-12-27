@@ -58,6 +58,8 @@ pub struct AppSettings {
     pub check_updates: bool,
     /// Closing the window hides it in the tray, and ZeeZou keeps running there.
     pub close_to_tray: bool,
+    /// The program that opens a file from the app. Empty means the one that the system picks for the file.
+    pub editor: String,
 }
 
 impl Default for AppSettings {
@@ -68,6 +70,7 @@ impl Default for AppSettings {
             language: String::new(),
             check_updates: true,
             close_to_tray: false,
+            editor: String::new(),
         }
     }
 }
@@ -109,6 +112,11 @@ impl Layout {
         }
         let text = std::fs::read_to_string(&path)?;
         toml::from_str(&text).with_context(|| format!("cannot read {}", path.display()))
+    }
+
+    /// Whether this text could be `zeezou.toml`. The settings page of the app uses it before it saves an edit.
+    pub fn check_settings(text: &str) -> Result<()> {
+        toml::from_str::<Settings>(text).map(|_| ()).map_err(|e| anyhow::anyhow!("{}", e.message()))
     }
 
     pub fn save_settings(&self, settings: &Settings) -> Result<()> {

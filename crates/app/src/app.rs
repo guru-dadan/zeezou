@@ -33,6 +33,22 @@ pub enum View {
     File(PathBuf),
 }
 
+/// What the person was about to do when a file had changes that are not saved.
+#[derive(Clone, PartialEq, Eq)]
+pub enum Leave {
+    /// Go to another page.
+    Page(View),
+    /// Close the window, or end the app.
+    Close,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Choice {
+    Save,
+    Discard,
+    Stay,
+}
+
 pub struct Banner {
     pub ok: bool,
     pub text: String,
@@ -48,9 +64,14 @@ pub struct ZeezouApp {
     pub banner: Option<Banner>,
     pub tree_open: HashSet<PathBuf>,
     pub dir_cache: HashMap<PathBuf, Vec<tree::Entry>>,
-    pub file_text: String,
+    /// The file that the page shows, with the changes that are typed in it.
+    pub file: tree::OpenFile,
+    /// What the person wanted to do while the file has changes that are not saved. It waits for an answer.
+    pub leaving: Option<Leave>,
     pub new_site: String,
     pub port_text: String,
+    /// What is typed in the field for the editor in Settings.
+    pub editor_text: String,
     /// Windows opens the app at sign-in.
     pub sign_in: bool,
     pub tray: Tray,
@@ -100,9 +121,11 @@ impl ZeezouApp {
             banner: None,
             tree_open,
             dir_cache: HashMap::new(),
-            file_text: String::new(),
+            file: tree::OpenFile::default(),
+            leaving: None,
             new_site: String::new(),
             port_text: String::new(),
+            editor_text: String::new(),
             sign_in: false,
             tray,
             logo,
@@ -124,6 +147,7 @@ impl ZeezouApp {
         };
         app.refresh();
         app.port_text = app.overview.http_port.to_string();
+        app.editor_text = app.settings.app.editor.clone();
         #[cfg(debug_assertions)]
         if let Some(view) = crate::devshot::initial_view(&app) {
             app.view = view;
@@ -139,8 +163,11 @@ impl ZeezouApp {
         self.settings = self.layout.settings().unwrap_or_default();
         self.sign_in = data::sign_in_enabled();
         self.dir_cache.clear();
-        if let View::File(path) = &self.view {
-            self.file_text = tree::read_text(path);
+        // What is typed is never replaced by what is on the disk.
+        if let View::File(path) = &self.view
+            && !self.file.dirty()
+        {
+            self.file = tree::OpenFile::load(path);
         }
         self.refreshed = Instant::now();
     }
@@ -192,6 +219,55 @@ impl ZeezouApp {
         }
     }
 
+    /// Saves the editor that is typed in Settings. Empty means the program that the system picks.
+    pub fn save_editor(&mut self) {
+        match data::clean_editor(&self.editor_text) {
+            Some(editor) => {
+                self.editor_text = editor.clone();
+                self.settings.app.editor = editor;
+                match self.layout.save_settings(&self.settings) {
+                    Ok(()) => self.say(true, t("The editor is saved.")),
+                    Err(e) => self.say(false, format!("{e:#}")),
+                }
+            }
+            None => self.say(false, t("That file does not exist. Check the path of the program.")),
+        }
+    }
+
+    /// Opens a file or a folder with the editor, or with the program that the system picks.
+    pub fn open_file(&mut self, path: &std::path::Path) {
+        if let Err(e) = data::open_path(path, &self.settings.app.editor) {
+            self.say(false, tf("Could not open it: {}", &[&e.to_string()]));
+        }
+    }
+
+    /// Writes the file that the page shows. It returns whether it was saved.
+    pub fn save_file(&mut self) -> bool {
+        let View::File(path) = self.view.clone() else { return false };
+        if !self.file.editable {
+            return false;
+        }
+        // A settings file that cannot be read would be replaced by the defaults the next time the app saves.
+        if path == self.layout.root.join("zeezou.toml")
+            && let Err(e) = Layout::check_settings(&self.file.text)
+        {
+            self.say(false, tf("This is not valid settings, so it was not saved: {}", &[&e.to_string()]));
+            return false;
+        }
+        match std::fs::write(&path, self.file.to_disk()) {
+            Ok(()) => {
+                self.file.disk = self.file.text.clone();
+                self.refresh();
+                self.say(true, t("The file is saved."));
+                true
+            }
+            Err(e) => {
+                self.say(false, tf("Could not save the file: {}", &[&e.to_string()]));
+                false
+            }
+        }
+    }
+
     pub fn set_close_to_tray(&mut self, on: bool) {
         self.settings.app.close_to_tray = on;
         if let Err(e) = self.layout.save_settings(&self.settings) {
@@ -219,13 +295,46 @@ impl ZeezouApp {
         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
     }
 
+    /// Ends the app, but asks first when a file has changes that are not saved.
+    pub fn quit_asking(&mut self, ctx: &egui::Context) {
+        if self.file.dirty() {
+            self.leaving = Some(Leave::Close);
+            // The question is in the window, so the window must be seen.
+            self.show_window(ctx);
+        } else {
+            self.quit(ctx);
+        }
+    }
+
+    /// The answer to the question that waits in `leaving`.
+    pub fn resolve_leave(&mut self, ctx: &egui::Context, choice: Choice) {
+        let Some(leave) = self.leaving.clone() else { return };
+        if choice == Choice::Stay {
+            self.leaving = None;
+            return;
+        }
+        if choice == Choice::Save {
+            // A file that could not be saved keeps the question open, with the reason in the banner.
+            if !self.save_file() {
+                return;
+            }
+        } else {
+            self.file.text = self.file.disk.clone();
+        }
+        self.leaving = None;
+        match leave {
+            Leave::Page(view) => self.go(view),
+            Leave::Close => self.quit(ctx),
+        }
+    }
+
     pub fn tray_command(&mut self, ctx: &egui::Context, command: Command) {
         match command {
             Command::Open => self.show_window(ctx),
             Command::StartAll if self.busy.is_none() => self.start(ctx),
             Command::StopAll if self.busy.is_none() => self.stop(ctx),
             Command::StartAll | Command::StopAll => {}
-            Command::Quit => self.quit(ctx),
+            Command::Quit => self.quit_asking(ctx),
         }
     }
 
@@ -235,9 +344,15 @@ impl ZeezouApp {
             self.tray_command(ctx, command);
         }
         let close_asked = ctx.input(|i| i.viewport().close_requested());
-        if close_asked && !self.quitting && self.settings.app.close_to_tray && self.tray.active() {
-            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            self.hide_to_tray(ctx);
+        if close_asked && !self.quitting {
+            if self.settings.app.close_to_tray && self.tray.active() {
+                // The window only hides, so what is typed stays where it is.
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                self.hide_to_tray(ctx);
+            } else if self.file.dirty() {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                self.quit_asking(ctx);
+            }
         }
         self.tray.show(self.overview.running_count(), self.overview.services.len(), self.overview.starting);
     }
@@ -251,6 +366,12 @@ impl ZeezouApp {
     }
 
     pub fn go(&mut self, view: View) {
+        // A file with changes that are not saved is not left without asking.
+        if self.file.dirty() && view != self.view {
+            self.leaving = Some(Leave::Page(view));
+            return;
+        }
+        self.leaving = None;
         self.banner = None;
         self.view = view;
         self.refresh();
@@ -311,6 +432,11 @@ impl ZeezouApp {
 
     /// Downloads the newer version that GitHub told about, puts it in place, and starts the app again.
     pub fn update_now(&mut self, ctx: &egui::Context) {
+        // The app restarts at the end, and what is typed would be lost.
+        if self.file.dirty() {
+            self.say(false, t("Save or revert the file first. The update restarts ZeeZou."));
+            return;
+        }
         if let Some(latest) = self.update.clone() {
             self.work(ctx, &t("Updating ZeeZou..."), Job::SelfUpdate(latest));
         }
@@ -516,6 +642,7 @@ impl eframe::App for ZeezouApp {
             ui,
             |ui| {
                 views::update_note(self, ui, p);
+                views::leave_note(self, ui, p);
                 if let Some(banner) = &self.banner {
                     let (fill, color) =
                         if banner.ok { (p.note, p.note_text) } else { (theme::ERROR_BG, egui::Color32::WHITE) };

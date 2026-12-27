@@ -14,4 +14,5 @@ pub mod sys;
 #[cfg(windows)]
 #[path = "sys_windows.rs"]
 pub mod sys;
+mod targz;
 pub mod update;

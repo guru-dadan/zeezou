@@ -4,7 +4,7 @@ use eframe::egui::{self, Button, ComboBox, Frame, Grid, RichText, Stroke, Ui, ve
 use zeezou_core::manifest::series;
 use zeezou_core::services;
 
-use crate::app::{View, ZeezouApp};
+use crate::app::{Choice, Leave, View, ZeezouApp};
 use crate::data::{self, Status};
 use crate::i18n::{t, tf};
 use crate::theme::{self, Palette};
@@ -41,6 +41,32 @@ pub fn update_note(app: &mut ZeezouApp, ui: &mut Ui, p: &Palette) {
     }
     if close {
         app.update_hidden = true;
+    }
+}
+
+/// A note when the person leaves the file, or closes ZeeZou, while it has changes that are not saved.
+pub fn leave_note(app: &mut ZeezouApp, ui: &mut Ui, p: &Palette) {
+    let Some(leave) = app.leaving.clone() else { return };
+    let mut choice = None;
+    Frame::new().fill(p.note).corner_radius(8).inner_margin(12).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new(t("This file has changes that are not saved.")).color(p.note_text));
+            let save = if leave == Leave::Close { t("Save and close") } else { t("Save and leave") };
+            if ui.add(primary(&save)).clicked() {
+                choice = Some(Choice::Save);
+            }
+            if ui.add(plain(&t("Discard changes"))).clicked() {
+                choice = Some(Choice::Discard);
+            }
+            if ui.add(plain(&t("Stay"))).clicked() {
+                choice = Some(Choice::Stay);
+            }
+        });
+    });
+    ui.add_space(8.0);
+    if let Some(choice) = choice {
+        app.resolve_leave(ui.ctx(), choice);
     }
 }
 
@@ -112,16 +138,9 @@ fn open_link(ui: &Ui, url: &str) {
     ui.ctx().open_url(egui::OpenUrl::new_tab(url));
 }
 
+/// A folder always opens in the file manager of the system, not in the editor.
 fn open_folder(path: &std::path::Path) {
-    // The file manager of the system.
-    let opener = if cfg!(windows) {
-        "explorer.exe"
-    } else if cfg!(target_os = "macos") {
-        "open"
-    } else {
-        "xdg-open"
-    };
-    let _ = std::process::Command::new(opener).arg(path).spawn();
+    let _ = data::open_path(path, "");
 }
 
 /// A box that says something that needs attention.
@@ -547,7 +566,12 @@ fn settings_page(app: &mut ZeezouApp, ui: &mut Ui, p: &Palette) {
 
         card(ui, p, width, wide, |ui| {
             ui.label(RichText::new(t("Files and updates")).size(19.0).color(p.text));
-            later(ui, &t("Open files with another editor"), &t("Coming soon."));
+            ui.label(t("Editor"));
+        ui.add(field(&mut app.editor_text, 260.0));
+        ui.label(RichText::new(t("Leave it empty to use the program that the system picks for each file. A full path or a name such as code works.")).size(13.0).color(p.muted));
+        if small_button(ui, true, &t("Save editor")) {
+            app.save_editor();
+        }
             let mut check = app.settings.app.check_updates;
             if ui.checkbox(&mut check, t("Check for updates automatically")).changed() {
                 app.set_check_updates(check);
