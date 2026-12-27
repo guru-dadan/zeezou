@@ -1,0 +1,10 @@
+[package]
+name = "zez"
+version.workspace = true
+edition.workspace = true
+description = "The zez command: your dev stack, unzipped and ready."
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+zeezou-core.workspace = true

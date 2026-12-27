@@ -8,7 +8,7 @@ Zeezou is a free, portable local server manager for Windows, Linux, and macOS. T
 2. **Portable.** Everything lives in one folder.
 3. **No admin rights by default.** Features that need them are optional.
 4. **Verified downloads.** Every package has a known source and a SHA-256 checksum.
-5. **Small.** The core is written in Rust and the desktop app uses Tauri.
+5. **Small.** The core is written in Rust and the desktop app uses egui, so it is one program with no web view.
 6. **Native.** No WSL, Docker, or virtual machine. Services run directly on the operating system.
 
 ## Folder layout
@@ -78,10 +78,16 @@ Sites:
 
 ## v0.3: Desktop app
 
-- [ ] Start, Stop, and Update buttons
+- [x] Start all and Stop all buttons
+- [x] Start and Stop for one service
+- [x] Install and update packages from the app
+- [x] Sites: create one, and choose its PHP and MySQL
+- [x] Log viewer, and a view of the files in the Zeezou folder
+- [x] "Back up now" for MySQL
 - [ ] Tray icon
-- [ ] Log viewer
-- [ ] English and Indonesian
+- [x] Start the services when the app opens
+- [ ] Open at sign-in (built, and tested on a key of its own, but not yet on the real `Run` key)
+- [x] English and Indonesian
 - [ ] Code signing for Windows, or instructions for the SmartScreen warning
 
 **Done when:** everything in v0.2 works without a terminal.

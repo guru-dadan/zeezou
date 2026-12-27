@@ -1,0 +1,14 @@
+[package]
+name = "zeezou-app"
+version.workspace = true
+edition.workspace = true
+description = "The Zeezou desktop app."
+
+[[bin]]
+name = "zeezou"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+eframe.workspace = true
+zeezou-core.workspace = true

@@ -11,9 +11,10 @@ fail() {
   exit 1
 }
 
-# The first "version" line inside the [package] section of Cargo.toml.
+# The first "version" line inside the [workspace.package] section of Cargo.toml.
+# A single crate with a [package] section works too.
 version=$(awk '
-  /^\[package\]/ { in_package = 1; next }
+  /^\[(workspace\.)?package\]/ { in_package = 1; next }
   /^\[/          { in_package = 0 }
   in_package && /^version[ \t]*=/ {
     if (match($0, /"[^"]+"/)) { print substr($0, RSTART + 1, RLENGTH - 2); exit }

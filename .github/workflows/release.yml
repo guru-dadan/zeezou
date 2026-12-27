@@ -54,10 +54,15 @@ jobs:
           persist-credentials: false
 
       - name: Test
-        run: cargo test --locked
+        run: cargo test --locked --workspace
 
       - name: Build
         run: cargo build --release --locked
+
+      - name: The app must have been built
+        shell: pwsh
+        run: |
+          if (-not (Test-Path .\target\release\zeezou.exe)) { throw "zeezou.exe was not built." }
 
       - name: The program must report the same version
         shell: pwsh
@@ -72,7 +77,7 @@ jobs:
         run: |
           $stage = "stage\zez-$env:VERSION-windows-x86_64"
           New-Item -ItemType Directory $stage, dist | Out-Null
-          Copy-Item target\release\zez.exe, README.md, LICENSE $stage
+          Copy-Item target\release\zez.exe, target\release\zeezou.exe, README.md, LICENSE $stage
           Copy-Item packages $stage -Recurse
 
       - name: Portable zip
@@ -83,11 +88,12 @@ jobs:
 
       # No top folder, so it can be unzipped straight over an installed or portable copy.
       # It has no data, apps, or settings, so those are never touched.
+      # zeezou.exe is the app, and zez.exe is the command that the app starts the services with.
       - name: Update zip
         shell: pwsh
         run: |
           $name = "zez-$env:VERSION-windows-x86_64"
-          Compress-Archive -Path "stage\$name\zez.exe", "stage\$name\packages" -DestinationPath "dist\$name-update.zip"
+          Compress-Archive -Path "stage\$name\zez.exe", "stage\$name\zeezou.exe", "stage\$name\packages" -DestinationPath "dist\$name-update.zip"
 
       - name: Installer
         shell: pwsh

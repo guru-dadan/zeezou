@@ -35,9 +35,31 @@ impl Default for Ports {
 pub struct Settings {
     pub ports: Ports,
     /// Chosen versions, such as `mysql = "8.4"`. Set by `zez use`.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub versions: BTreeMap<String, String>,
     /// Choices for one site, keyed by its folder name in `www/`.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub sites: BTreeMap<String, SiteSettings>,
+    /// Choices of the desktop app.
+    #[serde(skip_serializing_if = "AppSettings::is_default")]
+    pub app: AppSettings,
+}
+
+#[derive(Serialize, Deserialize, Default, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct AppSettings {
+    /// `system`, `light`, or `dark`. Empty means light, as in the design.
+    pub theme: String,
+    /// Start the services when the app opens.
+    pub auto_start: bool,
+    /// `en`, `id`, or empty for the language of Windows.
+    pub language: String,
+}
+
+impl AppSettings {
+    fn is_default(&self) -> bool {
+        *self == AppSettings::default()
+    }
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -139,4 +161,23 @@ impl Layout {
 /// Path with forward slashes, as Nginx, PHP, and MySQL config files expect.
 pub fn slashes(path: &Path) -> String {
     path.to_string_lossy().replace('\\', "/")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn empty_choices_are_not_written() {
+        let text = toml::to_string(&Settings::default()).unwrap();
+        assert!(text.contains("[ports]"));
+        for empty in ["versions", "sites", "app"] {
+            assert!(!text.contains(empty), "{empty} should not be written: {text}");
+        }
+        let mut settings = Settings::default();
+        settings.sites.entry("blog".into()).or_default().php = Some("8.3".into());
+        let again: Settings = toml::from_str(&toml::to_string(&settings).unwrap()).unwrap();
+        assert_eq!(again.sites["blog"].php.as_deref(), Some("8.3"));
+        assert_eq!(again.sites["blog"].mysql, None);
+    }
 }

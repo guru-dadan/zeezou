@@ -13,43 +13,57 @@ use crate::layout::Layout;
 use crate::manifest::{self, Manifest, update_scope, version_key};
 use crate::services;
 
-const PACKAGES: [&str; 4] = ["php", "mysql", "nginx", "mailpit"];
+pub const PACKAGES: [&str; 4] = ["php", "mysql", "nginx", "mailpit"];
 
-pub fn update(layout: &Layout, names: &[String], check_only: bool) -> Result<()> {
-    layout.create_dirs()?;
+/// A newer version than the one installed, inside the same series.
+#[derive(Clone)]
+pub struct Pending {
+    pub manifest: Manifest,
+    /// Such as `8.4`: what the new version replaces.
+    pub scope: String,
+    /// The newest version of that series that is installed now.
+    pub current: String,
+}
+
+/// What `zez update` would install. `names` is empty for every package.
+pub fn pending(layout: &Layout, names: &[String]) -> Result<Vec<Pending>> {
     for name in names {
         if !PACKAGES.contains(&name.as_str()) {
             bail!("unknown package '{name}'. Use php, mysql, nginx, or mailpit.");
         }
     }
     let offered = manifest::list(&layout.packages())?;
-    let mut pending: Vec<Manifest> = Vec::new();
-
+    let mut found = Vec::new();
     for name in PACKAGES.iter().filter(|p| names.is_empty() || names.iter().any(|n| n == *p)) {
-        let installed = services::installed(layout, name)?;
-        if installed.is_empty() {
-            if !names.is_empty() {
-                println!("{name} is not installed. Run: zez install {name}");
-            }
-            continue;
-        }
         // The newest installed version of each series. The list is oldest first.
         let mut newest: BTreeMap<String, String> = BTreeMap::new();
-        for app in &installed {
-            newest.insert(update_scope(name, &app.version), app.version.clone());
+        for app in services::installed(layout, name)? {
+            newest.insert(update_scope(name, &app.version), app.version);
         }
-        for (scope, current) in &newest {
+        for (scope, current) in newest {
             let best = offered
                 .iter()
-                .filter(|m| m.name == *name && update_scope(&m.name, &m.version) == *scope)
+                .filter(|m| m.name == *name && update_scope(&m.name, &m.version) == scope)
                 .max_by_key(|m| version_key(&m.version));
-            if let Some(best) = best.filter(|m| version_key(&m.version) > version_key(current)) {
-                println!("{name} {scope}: {current} -> {}", best.version);
-                pending.push(best.clone());
+            if let Some(best) = best.filter(|m| version_key(&m.version) > version_key(&current)) {
+                found.push(Pending { manifest: best.clone(), scope, current });
             }
         }
     }
+    Ok(found)
+}
 
+pub fn update(layout: &Layout, names: &[String], check_only: bool) -> Result<()> {
+    layout.create_dirs()?;
+    let pending = pending(layout, names)?;
+    for name in names {
+        if services::installed(layout, name)?.is_empty() {
+            println!("{name} is not installed. Run: zez install {name}");
+        }
+    }
+    for p in &pending {
+        println!("{} {}: {} -> {}", p.manifest.name, p.scope, p.current, p.manifest.version);
+    }
     if pending.is_empty() {
         println!("Everything is up to date.");
         return Ok(());
@@ -59,11 +73,11 @@ pub fn update(layout: &Layout, names: &[String], check_only: bool) -> Result<()>
         return Ok(());
     }
     println!();
-    for m in &pending {
-        install::install_manifest(layout, m)?;
+    for p in &pending {
+        install::install_manifest(layout, &p.manifest)?;
     }
     println!("\nYour sites, databases, and settings were not touched. Older versions stay in apps/.");
-    if pending.iter().any(|m| m.name == "mysql") {
+    if pending.iter().any(|p| p.manifest.name == "mysql") {
         println!("Before a new MySQL version opens a data folder, zez copies the data to data/backups/.");
     }
     if daemon::is_running(layout) {

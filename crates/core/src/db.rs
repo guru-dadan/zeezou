@@ -20,6 +20,9 @@ use crate::mysql;
 use crate::services::{self, App};
 use crate::win::{self, Job};
 
+/// The end of the error that says that a series has nothing to export. A program that exports everything can tell it from a real failure.
+pub const NOTHING_TO_EXPORT: &str = "has no databases of yours to export";
+
 const SYSTEM_SCHEMAS: &str = "'mysql','sys','information_schema','performance_schema'";
 
 /// A MySQL to talk to: the running one, or one that lives only as long as the command.
@@ -79,10 +82,15 @@ fn connect(layout: &Layout, wanted: Option<&str>, create: bool) -> Result<Server
     let ports = &settings.ports;
     let port = win::free_port(ports.mysql.saturating_add(200), &[ports.http, ports.php, ports.smtp, ports.mail])
         .context("no free port for MySQL")?;
-    // If this command is stopped, the job ends the server that it started.
-    let job = Job::enclose_self()?;
+    // If this program is stopped, the job ends the server that it started. Only the server is in the job,
+    // so that nothing else that this program starts later (the services of Zeezou) is ended with it.
+    let job = Job::new()?;
     println!("Starting MySQL {} on port {port} for this command...", app.version);
     let mut started = mysql::start(layout, &app, port)?;
+    if let Err(e) = job.assign(&started.child) {
+        let _ = started.child.kill();
+        return Err(e);
+    }
     if let Some(backup) = &started.backup {
         println!("{}", backup.describe());
     }
@@ -126,7 +134,7 @@ pub fn export(layout: &Layout, wanted: Option<&str>, file: Option<PathBuf>) -> R
     })?;
     let databases: Vec<&str> = listed.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
     if databases.is_empty() {
-        bail!("MySQL {name} has no databases of yours to export.");
+        bail!("MySQL {name} {NOTHING_TO_EXPORT}.");
     }
 
     let file = match file {

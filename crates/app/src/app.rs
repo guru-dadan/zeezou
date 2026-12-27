@@ -1,0 +1,381 @@
+//! The main window: the header, the sidebar, the footer, and the page in the middle.
+
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::time::{Duration, Instant};
+
+use eframe::egui::{self, Align, Button, CentralPanel, Frame, Margin, Panel, RichText, ScrollArea, Stroke, Ui, vec2};
+use zeezou_core::layout::{Layout, Settings};
+use zeezou_core::manifest::Manifest;
+use zeezou_core::services;
+use zeezou_core::win;
+
+use crate::data::{self, Done, Job, Overview, PackageRow};
+use crate::i18n::{self, t, tf};
+use crate::theme::{self, Palette};
+use crate::{tree, views, widgets};
+
+#[derive(Clone, PartialEq, Eq)]
+pub enum View {
+    Home,
+    Services,
+    Sites,
+    Site(String),
+    Packages,
+    Mail,
+    Backups,
+    Settings,
+    Php,
+    Folder(PathBuf),
+    File(PathBuf),
+}
+
+pub struct Banner {
+    pub ok: bool,
+    pub text: String,
+}
+
+pub struct ZeezouApp {
+    pub layout: Layout,
+    pub view: View,
+    pub overview: Overview,
+    pub packages: Vec<PackageRow>,
+    pub settings: Settings,
+    pub busy: Option<String>,
+    pub banner: Option<Banner>,
+    pub tree_open: HashSet<PathBuf>,
+    pub dir_cache: HashMap<PathBuf, Vec<tree::Entry>>,
+    pub file_text: String,
+    pub new_site: String,
+    pub port_text: String,
+    /// Windows opens the app at sign-in.
+    pub sign_in: bool,
+    auto_started: bool,
+    refreshed: Instant,
+    #[cfg(debug_assertions)]
+    pub dev: crate::devshot::Dev,
+    done_tx: Sender<Done>,
+    done_rx: Receiver<Done>,
+}
+
+impl ZeezouApp {
+    pub fn new(cc: &eframe::CreationContext<'_>, layout: Layout) -> Self {
+        let (done_tx, done_rx) = channel();
+        let settings = layout.settings().unwrap_or_default();
+        theme::apply(&cc.egui_ctx, &settings.app.theme);
+        i18n::set(i18n::resolve(&settings.app.language, &win::system_language()));
+        let tree_open = ["", "apps", "apps/php", "www"].iter().map(|p| layout.root.join(p)).collect();
+        let mut app = ZeezouApp {
+            overview: Overview::default(),
+            packages: Vec::new(),
+            settings,
+            view: View::Home,
+            busy: None,
+            banner: None,
+            tree_open,
+            dir_cache: HashMap::new(),
+            file_text: String::new(),
+            new_site: String::new(),
+            port_text: String::new(),
+            sign_in: false,
+            auto_started: false,
+            refreshed: Instant::now(),
+            #[cfg(debug_assertions)]
+            dev: crate::devshot::Dev::from_env(),
+            done_tx,
+            done_rx,
+            layout,
+        };
+        app.refresh();
+        app.port_text = app.overview.http_port.to_string();
+        #[cfg(debug_assertions)]
+        if let Some(view) = crate::devshot::initial_view(&app) {
+            app.view = view;
+            app.refresh();
+        }
+        app
+    }
+
+    /// Reads again what the pages show.
+    pub fn refresh(&mut self) {
+        self.overview = data::overview(&self.layout);
+        self.packages = data::packages(&self.layout);
+        self.settings = self.layout.settings().unwrap_or_default();
+        self.sign_in = data::sign_in_enabled();
+        self.dir_cache.clear();
+        if let View::File(path) = &self.view {
+            self.file_text = tree::read_text(path);
+        }
+        self.refreshed = Instant::now();
+    }
+
+    pub fn set_sign_in(&mut self, on: bool) {
+        match data::set_sign_in(on) {
+            Ok(()) => self.refresh(),
+            Err(e) => self.say(false, format!("{e:#}")),
+        }
+    }
+
+    pub fn set_auto_start(&mut self, on: bool) {
+        self.settings.app.auto_start = on;
+        if let Err(e) = self.layout.save_settings(&self.settings) {
+            self.say(false, format!("{e:#}"));
+        }
+    }
+
+    pub fn set_language(&mut self, setting: &str) {
+        self.settings.app.language = setting.to_string();
+        i18n::set(i18n::resolve(setting, &win::system_language()));
+        if let Err(e) = self.layout.save_settings(&self.settings) {
+            self.say(false, format!("{e:#}"));
+        }
+    }
+
+    pub fn go(&mut self, view: View) {
+        self.banner = None;
+        self.view = view;
+        self.refresh();
+    }
+
+    pub fn say(&mut self, ok: bool, text: impl Into<String>) {
+        self.banner = Some(Banner { ok, text: text.into() });
+    }
+
+    fn work(&mut self, ctx: &egui::Context, label: &str, job: Job) {
+        self.busy = Some(label.to_string());
+        self.banner = None;
+        data::spawn(ctx, &self.layout, job, &self.done_tx);
+    }
+
+    /// Makes the site that is typed in the field of the Sites page.
+    pub fn make_site(&mut self) {
+        match services::create_site(&self.layout, &self.new_site) {
+            Ok(name) => {
+                self.new_site.clear();
+                self.refresh();
+                self.say(true, tf("{} was added to the www folder.", &[&name]));
+            }
+            Err(e) => self.say(false, format!("{e:#}")),
+        }
+    }
+
+    /// Saves the PHP version or the MySQL series of one site. `default` removes the choice.
+    pub fn choose_for_site(&mut self, package: &str, value: &str, site: &str) {
+        match services::use_version(&self.layout, package, value, Some(site)) {
+            Ok(_) => {
+                self.refresh();
+                let later =
+                    if self.overview.running { t(" Stop and start the services to use it.") } else { String::new() };
+                self.say(true, tf("Saved.{}", &[&later]));
+            }
+            Err(e) => self.say(false, data::for_the_app(&format!("{e:#}"))),
+        }
+    }
+
+    pub fn start(&mut self, ctx: &egui::Context) {
+        self.work(ctx, &t("Starting the services..."), Job::Start);
+    }
+
+    pub fn stop(&mut self, ctx: &egui::Context) {
+        self.work(ctx, &t("Stopping the services..."), Job::Stop);
+    }
+
+    /// Starts or stops one service. If Zeezou is not running, it starts with that service only.
+    pub fn service(&mut self, ctx: &egui::Context, id: &str, start: bool) {
+        let label = if start { t("Starting a service...") } else { t("Stopping a service...") };
+        self.work(ctx, &label, Job::Service { id: id.to_string(), start });
+    }
+
+    pub fn backup(&mut self, ctx: &egui::Context) {
+        self.work(ctx, &t("Backing up the databases..."), Job::Backup);
+    }
+
+    pub fn install(&mut self, ctx: &egui::Context, manifest: Manifest) {
+        self.work(ctx, &t("Installing..."), Job::Install(Box::new(manifest)));
+    }
+
+    fn poll(&mut self) {
+        while let Ok(done) = self.done_rx.try_recv() {
+            self.busy = None;
+            self.say(done.ok, done.text);
+            self.refresh();
+        }
+    }
+
+    /// The path in the header: each part is a button that goes there.
+    fn crumbs(&self) -> Vec<(String, View)> {
+        let root = &self.layout.root;
+        let home = root.file_name().map_or_else(|| "Zeezou".to_string(), |n| n.to_string_lossy().into_owned());
+        let one = |text: &str, view: View| vec![(text.to_string(), view)];
+        match &self.view {
+            View::Home => one(&home, View::Home),
+            View::Services => one(&t("Services"), View::Services),
+            View::Sites => one(&t("Sites"), View::Sites),
+            View::Site(name) => vec![(t("Sites"), View::Sites), (name.clone(), self.view.clone())],
+            View::Packages => one(&t("Packages"), View::Packages),
+            View::Mail => one(&t("Mail"), View::Mail),
+            View::Backups => one(&t("Backups"), View::Backups),
+            View::Settings => one(&t("Settings"), View::Settings),
+            View::Php => vec![(home, View::Home), (t("PHP versions"), View::Php)],
+            View::Folder(path) | View::File(path) => {
+                let mut crumbs = vec![(home, View::Home)];
+                let mut walked = root.clone();
+                for part in path.strip_prefix(root).iter().flat_map(|r| r.components()) {
+                    walked.push(part);
+                    let view = if walked.is_dir() { View::Folder(walked.clone()) } else { View::File(walked.clone()) };
+                    crumbs.push((part.as_os_str().to_string_lossy().into_owned(), view));
+                }
+                crumbs
+            }
+        }
+    }
+
+    fn header(&mut self, ui: &mut Ui, p: &Palette) {
+        Panel::top("header")
+            .frame(Frame::new().fill(p.header).inner_margin(Margin::symmetric(20, 10)))
+            .show_separator_line(false)
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Zeezou").size(23.0).color(theme::ON_HEADER));
+                    ui.add_space(8.0);
+                    Frame::new().fill(p.header_soft).corner_radius(8).inner_margin(Margin::symmetric(8, 0)).show(
+                        ui,
+                        |ui| {
+                            ui.set_min_height(theme::TARGET);
+                            ui.horizontal_centered(|ui| {
+                                for (i, (text, view)) in self.crumbs().into_iter().enumerate() {
+                                    if i > 0 {
+                                        ui.label(RichText::new("/").monospace().color(theme::ON_HEADER));
+                                    }
+                                    let label = RichText::new(text).monospace().color(theme::ON_HEADER);
+                                    if ui.add(Button::new(label).frame(false)).clicked() {
+                                        self.go(view);
+                                    }
+                                }
+                            });
+                        },
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
+                        let idle = self.busy.is_none();
+                        let current = self.view == View::Settings;
+                        let settings = Button::new(RichText::new(t("Settings")).color(theme::ON_HEADER))
+                            .fill(if current { p.header_soft } else { egui::Color32::TRANSPARENT })
+                            .stroke(Stroke::new(1.5, theme::ON_HEADER))
+                            .min_size(vec2(0.0, theme::TARGET));
+                        if ui.add(settings).clicked() {
+                            self.go(View::Settings);
+                        }
+                        let stop = Button::new(RichText::new(t("Stop all")).color(theme::ON_HEADER))
+                            .fill(egui::Color32::TRANSPARENT)
+                            .stroke(Stroke::new(1.5, theme::ON_HEADER))
+                            .min_size(vec2(0.0, theme::TARGET));
+                        if ui.add_enabled(idle, stop).clicked() {
+                            self.stop(ui.ctx());
+                        }
+                        if ui.add_enabled(idle, views::primary(&t("Start all"))).clicked() {
+                            self.start(ui.ctx());
+                        }
+                    });
+                });
+            });
+    }
+
+    fn footer(&self, ui: &mut Ui, p: &Palette) {
+        Panel::bottom("footer").frame(Frame::new().fill(p.sidebar).inner_margin(Margin::symmetric(20, 10))).show(
+            ui,
+            |ui| {
+                ui.horizontal(|ui| {
+                    let o = &self.overview;
+                    let text = if o.starting {
+                        t("Starting...")
+                    } else {
+                        tf(
+                            "{} of {} services running",
+                            &[&o.running_count().to_string(), &o.services.len().to_string()],
+                        )
+                    };
+                    ui.label(RichText::new(text).color(p.text));
+                    if let Some(busy) = &self.busy {
+                        ui.spinner();
+                        ui.label(RichText::new(busy).color(p.muted));
+                    }
+                });
+            },
+        );
+    }
+
+    fn sidebar(&mut self, ui: &mut Ui, p: &Palette) {
+        Panel::left("sidebar")
+            .default_size(300.0)
+            .size_range(220.0..=520.0)
+            .frame(Frame::new().fill(p.sidebar).inner_margin(8))
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
+                for (text, view) in [
+                    ("Services", View::Services),
+                    ("Sites", View::Sites),
+                    ("Packages", View::Packages),
+                    ("Mail", View::Mail),
+                    ("Backups", View::Backups),
+                ] {
+                    if widgets::row(ui, p, &t(text), self.view == view, vec2(ui.available_width(), 38.0), None)
+                        .clicked()
+                    {
+                        self.go(view);
+                    }
+                }
+                ui.add_space(6.0);
+                ui.separator();
+                ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| tree::show(self, ui, p));
+            });
+    }
+}
+
+impl eframe::App for ZeezouApp {
+    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+        self.poll();
+        // With the setting on, opening the app starts the services, once.
+        if !self.auto_started {
+            self.auto_started = true;
+            if self.settings.app.auto_start && !self.overview.running && self.overview.problem.is_none() {
+                self.start(ui.ctx());
+            }
+        }
+        #[cfg(debug_assertions)]
+        crate::devshot::step(self, ui);
+        if self.refreshed.elapsed() > Duration::from_millis(1500) {
+            self.refresh();
+        }
+        ui.ctx().request_repaint_after(Duration::from_millis(1500));
+        let p = theme::palette(ui);
+        self.header(ui, p);
+        self.footer(ui, p);
+        self.sidebar(ui, p);
+        CentralPanel::default().frame(Frame::new().fill(p.page).inner_margin(Margin::symmetric(32, 24))).show(
+            ui,
+            |ui| {
+                if let Some(banner) = &self.banner {
+                    let (fill, color) =
+                        if banner.ok { (p.note, p.note_text) } else { (theme::ERROR_BG, egui::Color32::WHITE) };
+                    let text = banner.text.clone();
+                    let mut close = false;
+                    Frame::new().fill(fill).corner_radius(8).inner_margin(12).show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(RichText::new(text).color(color));
+                            if ui.add(Button::new(RichText::new(t("Close")).color(color)).frame(false)).clicked() {
+                                close = true;
+                            }
+                        });
+                    });
+                    if close {
+                        self.banner = None;
+                    }
+                    ui.add_space(8.0);
+                }
+                ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| views::show(self, ui, p));
+            },
+        );
+    }
+}

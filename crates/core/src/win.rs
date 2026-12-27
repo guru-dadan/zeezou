@@ -1,0 +1,323 @@
+//! The few Windows calls that the standard library does not cover.
+
+use std::os::windows::io::AsRawHandle;
+
+use anyhow::{Result, bail};
+use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, HANDLE_FLAG_INHERIT, SetHandleInformation};
+use windows_sys::Win32::Globalization::GetUserDefaultLocaleName;
+use windows_sys::Win32::NetworkManagement::IpHelper::{
+    GetExtendedTcpTable, MIB_TCP6ROW_OWNER_PID, MIB_TCPROW_OWNER_PID, TCP_TABLE_OWNER_PID_LISTENER,
+};
+use windows_sys::Win32::Networking::WinSock::{AF_INET, AF_INET6};
+use windows_sys::Win32::System::JobObjects::{
+    AssignProcessToJobObject, CreateJobObjectW, IsProcessInJob, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation, SetInformationJobObject,
+};
+use windows_sys::Win32::System::Registry::{
+    HKEY, HKEY_CURRENT_USER, KEY_QUERY_VALUE, KEY_SET_VALUE, REG_OPTION_NON_VOLATILE, REG_SZ, RegCloseKey,
+    RegCreateKeyExW, RegDeleteKeyW, RegDeleteValueW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW,
+};
+use windows_sys::Win32::System::Threading::{
+    GetCurrentProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+};
+
+/// A Job Object that ends every process in it when this one exits, however it exits.
+pub struct Job(HANDLE);
+
+impl Job {
+    /// A new job that ends every process in it when the job is closed, however that happens.
+    pub fn new() -> Result<Job> {
+        unsafe {
+            let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+            if job.is_null() {
+                bail!("cannot create a job object: {}", std::io::Error::last_os_error());
+            }
+            let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+            info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            let ok = SetInformationJobObject(
+                job,
+                JobObjectExtendedLimitInformation,
+                (&raw const info).cast(),
+                size_of_val(&info) as u32,
+            );
+            if ok == 0 {
+                CloseHandle(job);
+                bail!("cannot set up the job object: {}", std::io::Error::last_os_error());
+            }
+            Ok(Job(job))
+        }
+    }
+
+    /// Puts the current process in a new job. Processes started afterwards join it.
+    /// This is for a process that ends its own children when it ends: the background process of Zeezou.
+    pub fn enclose_self() -> Result<Job> {
+        let job = Job::new()?;
+        if unsafe { AssignProcessToJobObject(job.0, GetCurrentProcess()) } == 0 {
+            bail!("cannot set up the job object: {}", std::io::Error::last_os_error());
+        }
+        Ok(job)
+    }
+
+    /// Puts a process that this one started in the job, and the processes that it starts later.
+    pub fn assign(&self, child: &std::process::Child) -> Result<()> {
+        use std::os::windows::io::AsRawHandle;
+        if unsafe { AssignProcessToJobObject(self.0, child.as_raw_handle().cast()) } == 0 {
+            bail!("cannot put the process in the job object: {}", std::io::Error::last_os_error());
+        }
+        Ok(())
+    }
+
+    pub fn contains(&self, pid: u32) -> bool {
+        unsafe {
+            let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            if process.is_null() {
+                return false;
+            }
+            let mut inside = 0;
+            let ok = IsProcessInJob(process, self.0, &mut inside);
+            CloseHandle(process);
+            ok != 0 && inside != 0
+        }
+    }
+}
+
+impl Drop for Job {
+    /// Closing the job ends what is still in it.
+    fn drop(&mut self) {
+        unsafe { CloseHandle(self.0) };
+    }
+}
+
+pub fn process_name(pid: u32) -> String {
+    unsafe {
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if process.is_null() {
+            return "unknown program".into();
+        }
+        let mut buf = [0u16; 1024];
+        let mut len = buf.len() as u32;
+        let ok = QueryFullProcessImageNameW(process, 0, buf.as_mut_ptr(), &mut len);
+        CloseHandle(process);
+        if ok == 0 {
+            return "unknown program".into();
+        }
+        String::from_utf16_lossy(&buf[..len as usize])
+    }
+}
+
+fn tcp_table(family: u16) -> Vec<u32> {
+    let mut size = 0u32;
+    // u32 storage keeps the rows correctly aligned.
+    let mut buf: Vec<u32> = Vec::new();
+    for _ in 0..5 {
+        let ptr = if buf.is_empty() { std::ptr::null_mut() } else { buf.as_mut_ptr().cast() };
+        let code = unsafe { GetExtendedTcpTable(ptr, &mut size, 0, family as u32, TCP_TABLE_OWNER_PID_LISTENER, 0) };
+        if code == 0 && !buf.is_empty() {
+            return buf;
+        }
+        buf = vec![0u32; (size as usize).div_ceil(4) + 64];
+        size = (buf.len() * 4) as u32;
+    }
+    Vec::new()
+}
+
+fn rows<T: Copy>(table: &[u32]) -> Vec<T> {
+    let Some(&count) = table.first() else { return Vec::new() };
+    let first = unsafe { table.as_ptr().add(1).cast::<T>() };
+    (0..count as usize).map(|i| unsafe { first.add(i).read_unaligned() }).collect()
+}
+
+/// Every `(port, pid)` that listens on this computer, on any address.
+pub fn listeners() -> Vec<(u16, u32)> {
+    let port = |raw: u32| u16::from_be(raw as u16);
+    let v4 = rows::<MIB_TCPROW_OWNER_PID>(&tcp_table(AF_INET));
+    let v6 = rows::<MIB_TCP6ROW_OWNER_PID>(&tcp_table(AF_INET6));
+    v4.iter()
+        .map(|r| (port(r.dwLocalPort), r.dwOwningPid))
+        .chain(v6.iter().map(|r| (port(r.dwLocalPort), r.dwOwningPid)))
+        .collect()
+}
+
+/// The first port from `start` upward that nothing listens on and that is not in `avoid`.
+pub fn free_port(start: u16, avoid: &[u16]) -> Option<u16> {
+    let used: Vec<u16> = listeners().iter().map(|(port, _)| *port).collect();
+    (start..=u16::MAX).find(|port| !used.contains(port) && !avoid.contains(port))
+}
+
+/// The language of the user in Windows, such as id-ID. Empty when it is not known.
+pub fn system_language() -> String {
+    // LOCALE_NAME_MAX_LENGTH is 85.
+    let mut buffer = [0u16; 85];
+    let length = unsafe { GetUserDefaultLocaleName(buffer.as_mut_ptr(), buffer.len() as i32) };
+    if length <= 1 {
+        return String::new();
+    }
+    String::from_utf16_lossy(&buffer[..length as usize - 1])
+}
+
+/// The key of the programs that start when the user signs in.
+pub const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+
+fn wide(text: &str) -> Vec<u16> {
+    text.encode_utf16().chain(Some(0)).collect()
+}
+
+fn os_error(code: u32) -> anyhow::Error {
+    std::io::Error::from_raw_os_error(code as i32).into()
+}
+
+/// A text value under HKEY_CURRENT_USER, or `None` when there is none.
+pub fn registry_get(subkey: &str, name: &str) -> Option<String> {
+    unsafe {
+        let mut key: HKEY = std::ptr::null_mut();
+        if RegOpenKeyExW(HKEY_CURRENT_USER, wide(subkey).as_ptr(), 0, KEY_QUERY_VALUE, &mut key) != 0 {
+            return None;
+        }
+        let name = wide(name);
+        let (mut kind, mut size) = (0u32, 0u32);
+        let found = RegQueryValueExW(key, name.as_ptr(), std::ptr::null(), &mut kind, std::ptr::null_mut(), &mut size);
+        let mut text = None;
+        if found == 0 && kind == REG_SZ && size >= 2 {
+            let mut buffer = vec![0u16; (size as usize).div_ceil(2)];
+            let mut length = (buffer.len() * 2) as u32;
+            let read = RegQueryValueExW(
+                key,
+                name.as_ptr(),
+                std::ptr::null(),
+                &mut kind,
+                buffer.as_mut_ptr().cast(),
+                &mut length,
+            );
+            if read == 0 {
+                text =
+                    Some(String::from_utf16_lossy(&buffer[..length as usize / 2]).trim_end_matches('\0').to_string());
+            }
+        }
+        RegCloseKey(key);
+        text
+    }
+}
+
+/// Sets a text value under HKEY_CURRENT_USER, and makes the key when it is missing. `None` removes the value.
+pub fn registry_set(subkey: &str, name: &str, value: Option<&str>) -> Result<()> {
+    unsafe {
+        let mut key: HKEY = std::ptr::null_mut();
+        let (subkey, name) = (wide(subkey), wide(name));
+        let opened = match value {
+            Some(_) => RegCreateKeyExW(
+                HKEY_CURRENT_USER,
+                subkey.as_ptr(),
+                0,
+                std::ptr::null(),
+                REG_OPTION_NON_VOLATILE,
+                KEY_SET_VALUE,
+                std::ptr::null(),
+                &mut key,
+                std::ptr::null_mut(),
+            ),
+            None => RegOpenKeyExW(HKEY_CURRENT_USER, subkey.as_ptr(), 0, KEY_SET_VALUE, &mut key),
+        };
+        if opened != 0 {
+            // A value that cannot be removed because its key is not there is already gone.
+            return if value.is_none() { Ok(()) } else { Err(os_error(opened)) };
+        }
+        let code = match value {
+            Some(text) => {
+                let data = wide(text);
+                RegSetValueExW(key, name.as_ptr(), 0, REG_SZ, data.as_ptr().cast(), (data.len() * 2) as u32)
+            }
+            None => match RegDeleteValueW(key, name.as_ptr()) {
+                2 => 0, // ERROR_FILE_NOT_FOUND: there was no such value
+                other => other,
+            },
+        };
+        RegCloseKey(key);
+        if code == 0 { Ok(()) } else { Err(os_error(code)) }
+    }
+}
+
+/// Removes a key that has no keys under it.
+pub fn registry_delete_key(subkey: &str) -> Result<()> {
+    match unsafe { RegDeleteKeyW(HKEY_CURRENT_USER, wide(subkey).as_ptr()) } {
+        0 | 2 => Ok(()),
+        code => Err(os_error(code)),
+    }
+}
+
+/// Stops a background child from holding the caller's pipes open.
+pub fn keep_std_handles_private() {
+    for handle in
+        [std::io::stdin().as_raw_handle(), std::io::stdout().as_raw_handle(), std::io::stderr().as_raw_handle()]
+    {
+        unsafe { SetHandleInformation(handle.cast(), HANDLE_FLAG_INHERIT, 0) };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_job_ends_its_process_and_leaves_the_caller_alone() {
+        use std::os::windows::process::CommandExt;
+        let mut child = std::process::Command::new("ping.exe")
+            .args(["-n", "60", "127.0.0.1"])
+            .creation_flags(0x0800_0000)
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let job = super::Job::new().unwrap();
+        job.assign(&child).unwrap();
+        assert!(job.contains(child.id()));
+        assert!(!job.contains(std::process::id()), "this process must not be in the job");
+        drop(job);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while child.try_wait().unwrap().is_none() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        let ended = child.try_wait().unwrap().is_some();
+        let _ = child.kill();
+        assert!(ended, "closing the job must end the process in it");
+    }
+
+    /// Uses a key of its own, never the one that Windows reads at sign-in.
+    #[test]
+    fn a_text_value_can_be_written_read_and_removed() {
+        let key = format!(r"Software\ZeezouTest\{}", std::process::id());
+        assert_eq!(super::registry_get(&key, "Zeezou"), None);
+        super::registry_set(&key, "Zeezou", Some(r#""C:\Program Files\Zeezou\zeezou.exe""#)).unwrap();
+        assert_eq!(super::registry_get(&key, "Zeezou").as_deref(), Some(r#""C:\Program Files\Zeezou\zeezou.exe""#));
+        super::registry_set(&key, "Zeezou", Some("changed")).unwrap();
+        assert_eq!(super::registry_get(&key, "Zeezou").as_deref(), Some("changed"));
+        super::registry_set(&key, "Zeezou", None).unwrap();
+        assert_eq!(super::registry_get(&key, "Zeezou"), None);
+        // Removing what is not there is no error.
+        super::registry_set(&key, "Zeezou", None).unwrap();
+        super::registry_set(r"Software\ZeezouTest\never-made", "x", None).unwrap();
+        super::registry_delete_key(&key).unwrap();
+        super::registry_delete_key(r"Software\ZeezouTest").unwrap();
+        assert_eq!(super::registry_get(&key, "Zeezou"), None);
+    }
+
+    #[test]
+    fn the_language_of_windows_is_a_locale_name() {
+        let name = super::system_language();
+        // Such as en-US or id-ID. A machine with no answer gives an empty text, which is also allowed.
+        assert!(
+            name.is_empty() || (name.len() >= 2 && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')),
+            "{name}"
+        );
+    }
+
+    #[test]
+    fn finds_a_port_nobody_uses() {
+        let port = super::free_port(40000, &[40000]).unwrap();
+        assert!(port > 40000);
+        assert!(!super::listeners().iter().any(|(p, _)| *p == port));
+    }
+
+    #[test]
+    fn sees_own_listener() {
+        let socket = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = socket.local_addr().unwrap().port();
+        assert!(super::listeners().contains(&(port, std::process::id())));
+    }
+}

@@ -37,7 +37,18 @@ You need [Rust](https://rustup.rs) with the MSVC toolchain.
 cargo build --release
 ```
 
-`zez` keeps everything in the folder that holds `zez.exe`, or in the folder named by `ZEZ_HOME`. That folder needs the manifests from `packages/`. Put your site in `www/<name>/` and it is served at `http://<name>.localhost:8080`.
+This makes two programs in `target\release`: `zez.exe`, the command, and `zeezou.exe`, the desktop app. The app does what the command does, in a window: it starts and stops the services (all together, or one by one), lists the sites, installs packages, backs up the databases, and shows the Zeezou folder. It speaks English and Bahasa Indonesia, and the language of Windows is the default. Run it with `.\target\release\zeezou.exe`. It is not finished: there is no tray icon yet.
+
+The command can start and stop one service too:
+
+```powershell
+.\target\release\zez.exe stop php
+.\target\release\zez.exe start php
+```
+
+A name stands for every service of that kind, such as `php`. Use `zez status` to see the exact names, such as `mysql-9.7`.
+
+Both programs keep everything in the folder that holds them, or in the folder named by `ZEZ_HOME`. That folder needs the manifests from `packages/`. Put your site in `www/<name>/` and it is served at `http://<name>.localhost:8080`.
 
 Then install and start:
 
@@ -51,7 +62,7 @@ Then install and start:
 
 Run these with `ZEZ_HOME` set to the repository folder, which already holds `packages/`.
 
-To use other ports, add `zeezou.toml` next to `zez.exe`:
+To use other ports, add `zeezou.toml` next to the programs, or use Settings in the app for the web port:
 
 ```toml
 [ports]

@@ -1,24 +1,13 @@
 //! `zez`, the command line of Zeezou.
 
-#[cfg(not(windows))]
-compile_error!("zez supports Windows only for now. Linux is planned for v0.4.");
-
-mod daemon;
-mod db;
-mod install;
-mod layout;
-mod manifest;
-mod mysql;
-mod services;
-mod update;
-mod win;
-
 use std::path::PathBuf;
 
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 
-use crate::layout::Layout;
+use zeezou_core::daemon::ServiceStatus;
+use zeezou_core::layout::Layout;
+use zeezou_core::{daemon, db, install, services, update, win};
 
 #[derive(Parser)]
 #[command(name = "zez", version, about = "Zeezou: your dev stack, unzipped and ready.")]
@@ -55,14 +44,24 @@ enum Command {
         #[command(subcommand)]
         command: DbCommand,
     },
-    /// Start MySQL, PHP, Nginx, and Mailpit in the background
-    Start,
-    /// Shut the services down
-    Stop,
+    /// Start MySQL, PHP, Nginx, and Mailpit in the background, or only the services that are named
+    Start {
+        /// Such as php, mysql-9.7, or nginx. Without a name, every service starts.
+        services: Vec<String>,
+    },
+    /// Shut the services down, or only the services that are named
+    Stop {
+        /// Such as php, mysql-9.7, or nginx. Without a name, every service stops, and so does Zeezou.
+        services: Vec<String>,
+    },
     /// Show what is running
     Status,
     #[command(hide = true)]
-    Daemon,
+    Daemon {
+        /// Start no service until one is asked for
+        #[arg(long)]
+        idle: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -118,19 +117,40 @@ fn run(command: Command) -> Result<()> {
             }
             DbCommand::Import { file, series } => db::import(&layout, &file, series.as_deref())?,
         },
-        Command::Start => {
-            let state = daemon::start(&layout)?;
+        Command::Start { services } => {
+            let exe = std::env::current_exe()?;
+            let state = if services.is_empty() {
+                daemon::start(&layout, &exe)?
+            } else {
+                let started = daemon::start_services(&layout, &exe, &services)?;
+                if started.is_empty() {
+                    println!("Already running.");
+                } else {
+                    println!("Started {}.", started.join(", "));
+                }
+                daemon::read_state(&layout).context("Zeezou stopped")?
+            };
             print_services(&state);
             print_sites(&state);
-            for s in state.services.iter().filter(|s| !s.password_file.is_empty()) {
+            for s in state.services.iter().filter(|s| !s.password_file.is_empty() && s.status == ServiceStatus::Running)
+            {
                 println!("MySQL {} password: see {}", s.version, s.password_file);
             }
         }
-        Command::Stop => {
-            if daemon::stop(&layout)? {
-                println!("Stopped.");
+        Command::Stop { services } => {
+            if services.is_empty() {
+                if daemon::stop(&layout)? {
+                    println!("Stopped.");
+                } else {
+                    println!("Zeezou is not running.");
+                }
             } else {
-                println!("Zeezou is not running.");
+                let stopped = daemon::stop_services(&layout, &services)?;
+                if stopped.is_empty() {
+                    println!("Nothing to stop.");
+                } else {
+                    println!("Stopped {}.", stopped.join(", "));
+                }
             }
         }
         Command::Status => match daemon::read_state(&layout).filter(|_| daemon::is_running(&layout)) {
@@ -140,7 +160,7 @@ fn run(command: Command) -> Result<()> {
             }
             None => println!("Zeezou is stopped."),
         },
-        Command::Daemon => daemon::run(&layout)?,
+        Command::Daemon { idle } => daemon::run(&layout, idle)?,
     }
     Ok(())
 }
@@ -148,8 +168,12 @@ fn run(command: Command) -> Result<()> {
 fn print_services(state: &daemon::State) {
     let listening = win::listeners();
     for s in &state.services {
-        let status = if listening.iter().any(|(port, _)| *port == s.port) { "running" } else { "NOT RUNNING" };
-        println!("{:<7} {:<10} port {:<5} {status}", s.name, s.version, s.port);
+        let status = match s.status {
+            ServiceStatus::Stopped => "stopped",
+            ServiceStatus::Running if listening.iter().any(|(port, _)| *port == s.port) => "running",
+            ServiceStatus::Running => "NOT RUNNING",
+        };
+        println!("{:<7} {:<10} port {:<5} {status:<12} {}", s.name, s.version, s.port, s.id);
     }
 }
 

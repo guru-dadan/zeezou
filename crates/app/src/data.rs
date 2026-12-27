@@ -1,0 +1,352 @@
+//! What the screens show, read from the core, and the jobs that take a while.
+
+use std::path::PathBuf;
+use std::sync::mpsc::Sender;
+use std::thread;
+
+use anyhow::{Result, bail};
+use eframe::egui;
+use zeezou_core::layout::Layout;
+use zeezou_core::manifest::{self, Manifest, series, version_key};
+use zeezou_core::{daemon, db, install, services, update, win};
+
+use crate::i18n::{t, tf};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Status {
+    Running,
+    Stopped,
+    /// It should be running, but nothing listens on its port.
+    Down,
+}
+
+pub struct ServiceRow {
+    /// `nginx`, `mailpit`, `php-8.4.14`, or `mysql-8.4`: what `zez start` and `zez stop` call it.
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    pub port: u16,
+    pub status: Status,
+}
+
+pub struct SiteRow {
+    pub name: String,
+    pub url: String,
+    pub php: String,
+    pub mysql: String,
+}
+
+#[derive(Default)]
+pub struct Overview {
+    /// The background process is alive.
+    pub running: bool,
+    /// It is alive, but not ready yet.
+    pub starting: bool,
+    pub services: Vec<ServiceRow>,
+    pub sites: Vec<SiteRow>,
+    pub mail_installed: bool,
+    /// Mailpit is installed and its service runs.
+    pub mail_running: bool,
+    pub mail_url: String,
+    /// What the web server listens on, for the settings page.
+    pub http_port: u16,
+    /// Why nothing can start, in words for the person.
+    pub problem: Option<String>,
+}
+
+impl Overview {
+    pub fn running_count(&self) -> usize {
+        self.services.iter().filter(|s| s.status == Status::Running).count()
+    }
+
+    pub fn version_of(&self, name: &str) -> Option<&str> {
+        self.services.iter().find(|s| s.name == name).map(|s| s.version.as_str())
+    }
+}
+
+/// The core tells a person to type a command. In the app the way is the Packages page.
+pub fn for_the_app(text: &str) -> String {
+    match text.find(". Run: zez ") {
+        Some(end) => format!("{}. {}", &text[..end], t("Open Packages to install it.")),
+        None => text.to_string(),
+    }
+}
+
+/// Reads what is running now, or what a start would run.
+pub fn overview(layout: &Layout) -> Overview {
+    let mut o = Overview { running: daemon::is_running(layout), ..Overview::default() };
+    let settings = match layout.settings() {
+        Ok(settings) => settings,
+        Err(e) => {
+            o.problem = Some(for_the_app(&format!("{e:#}")));
+            return o;
+        }
+    };
+    o.http_port = settings.ports.http;
+    if o.running {
+        match daemon::read_state(layout) {
+            Some(state) if state.phase == daemon::Phase::Running => {
+                let listening = win::listeners();
+                o.services = state
+                    .services
+                    .iter()
+                    .map(|s| ServiceRow {
+                        id: s.id.clone(),
+                        name: s.name.clone(),
+                        version: s.version.clone(),
+                        port: s.port,
+                        status: match s.status {
+                            daemon::ServiceStatus::Stopped => Status::Stopped,
+                            daemon::ServiceStatus::Running if listening.iter().any(|(port, _)| *port == s.port) => {
+                                Status::Running
+                            }
+                            daemon::ServiceStatus::Running => Status::Down,
+                        },
+                    })
+                    .collect();
+                o.sites = state
+                    .sites
+                    .iter()
+                    .map(|s| SiteRow {
+                        name: s.name.clone(),
+                        url: s.url.clone(),
+                        php: s.php.clone(),
+                        mysql: s.mysql.clone(),
+                    })
+                    .collect();
+                o.mail_installed = !state.mail_url.is_empty();
+                o.mail_running = o.services.iter().any(|s| s.id == "mailpit" && s.status == Status::Running);
+                o.mail_url = state.mail_url;
+                return o;
+            }
+            _ => {
+                o.starting = true;
+                return o;
+            }
+        }
+    }
+    let plan = match services::preview(layout) {
+        Ok(plan) => plan,
+        Err(e) => {
+            o.problem = Some(for_the_app(&format!("{e:#}")));
+            return o;
+        }
+    };
+    let ports = match services::ports(&settings.ports, plan.php.len(), plan.mysql.len()) {
+        Ok(ports) => ports,
+        Err(e) => {
+            o.problem = Some(for_the_app(&format!("{e:#}")));
+            return o;
+        }
+    };
+    let mut row = |id: String, name: &str, version: &str, port: u16| {
+        let (name, version) = (name.into(), version.into());
+        o.services.push(ServiceRow { id, name, version, port, status: Status::Stopped });
+    };
+    for (app, port) in plan.mysql.iter().zip(&ports.mysql) {
+        row(format!("mysql-{}", series(&app.version)), "MySQL", &app.version, *port);
+    }
+    if let Some(app) = &plan.mailpit {
+        row("mailpit".into(), "Mailpit", &app.version, ports.mail);
+    }
+    for (app, port) in plan.php.iter().zip(&ports.php) {
+        row(format!("php-{}", app.version), "PHP", &app.version, *port);
+    }
+    row("nginx".into(), "Nginx", &plan.nginx.version, ports.http);
+    o.mail_installed = plan.mailpit.is_some();
+    o.mail_url = format!("http://127.0.0.1:{}", ports.mail);
+    o.sites = plan
+        .sites
+        .iter()
+        .map(|s| SiteRow {
+            name: s.name.clone(),
+            url: format!("http://{}.localhost:{}", s.name, ports.http),
+            php: plan.php[s.php].version.clone(),
+            mysql: plan.mysql[s.mysql].version.clone(),
+        })
+        .collect();
+    o
+}
+
+pub struct PackageRow {
+    pub manifest: Manifest,
+    pub installed: bool,
+    /// A newer version of what is installed, inside the same series.
+    pub update: bool,
+}
+
+pub const PACKAGE_NOTES: [(&str, &str, &str); 4] = [
+    ("nginx", "Nginx", "Web server"),
+    ("php", "PHP", "Programming language"),
+    ("mysql", "MySQL", "Database"),
+    ("mailpit", "Mailpit", "Email testing"),
+];
+
+/// Every package that the manifests offer, newest first.
+pub fn packages(layout: &Layout) -> Vec<PackageRow> {
+    let pending = update::pending(layout, &[]).unwrap_or_default();
+    let mut rows: Vec<PackageRow> = manifest::list(&layout.packages())
+        .unwrap_or_default()
+        .into_iter()
+        .map(|m| PackageRow {
+            installed: layout.apps().join(&m.name).join(&m.version).is_dir(),
+            update: pending.iter().any(|p| p.manifest.name == m.name && p.manifest.version == m.version),
+            manifest: m,
+        })
+        .collect();
+    rows.sort_by(|a, b| {
+        let order = |n: &str| PACKAGE_NOTES.iter().position(|(k, _, _)| *k == n).unwrap_or(usize::MAX);
+        order(&a.manifest.name)
+            .cmp(&order(&b.manifest.name))
+            .then(version_key(&b.manifest.version).cmp(&version_key(&a.manifest.version)))
+    });
+    rows
+}
+
+/// The MySQL series that have data and a program that can read it.
+pub fn series_with_data(layout: &Layout) -> Vec<String> {
+    installed_series(layout, "mysql").into_iter().filter(|s| layout.mysql_data(s).is_dir()).collect()
+}
+
+/// Exports the databases of each MySQL series to `data/exports`.
+fn backup_all(layout: &Layout) -> Result<String> {
+    let all = series_with_data(layout);
+    if all.is_empty() {
+        bail!("{}", t("There is no MySQL data to back up yet."));
+    }
+    let (mut lines, mut failed) = (Vec::new(), false);
+    for series in all {
+        match db::export(layout, Some(&series), None) {
+            Ok(path) => {
+                let name = path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+                lines.push(format!("MySQL {series}: {name}"));
+            }
+            Err(e) if format!("{e:#}").contains(db::NOTHING_TO_EXPORT) => {
+                lines.push(tf("MySQL {}: no databases yet.", &[&series]));
+            }
+            Err(e) => {
+                failed = true;
+                lines.push(format!("MySQL {series}: {e:#}"));
+            }
+        }
+    }
+    if failed {
+        bail!("{}", lines.join("\n"))
+    } else {
+        Ok(format!("{}\n{}", t("Saved in data/exports."), lines.join("\n")))
+    }
+}
+
+/// The installed series of a package, such as `8.4`, newest first.
+pub fn installed_series(layout: &Layout, name: &str) -> Vec<String> {
+    let mut found: Vec<String> =
+        services::installed(layout, name).unwrap_or_default().iter().map(|a| series(&a.version)).collect();
+    found.sort_by_key(|s| std::cmp::Reverse(version_key(s)));
+    found.dedup();
+    found
+}
+
+const SIGN_IN_NAME: &str = "Zeezou";
+
+/// What Windows is told to run at sign-in: this program, in quotes.
+fn sign_in_command() -> Option<String> {
+    std::env::current_exe().ok().map(|exe| format!("\"{}\"", exe.display()))
+}
+
+/// Windows opens this app when the user signs in.
+pub fn sign_in_enabled() -> bool {
+    sign_in_command().is_some_and(|command| win::registry_get(win::RUN_KEY, SIGN_IN_NAME).as_deref() == Some(&command))
+}
+
+pub fn set_sign_in(on: bool) -> Result<()> {
+    let command = sign_in_command();
+    let value = if on { Some(command.ok_or_else(|| anyhow::anyhow!("cannot find this program"))?) } else { None };
+    win::registry_set(win::RUN_KEY, SIGN_IN_NAME, value.as_deref())
+}
+
+pub enum Job {
+    Start,
+    Stop,
+    Install(Box<Manifest>),
+    /// Save every database of every MySQL series as a SQL file.
+    Backup,
+    /// Start or stop one service, by its id.
+    Service {
+        id: String,
+        start: bool,
+    },
+}
+
+pub struct Done {
+    pub ok: bool,
+    pub text: String,
+}
+
+fn zez_exe() -> Result<PathBuf> {
+    let exe = std::env::current_exe()?.with_file_name("zez.exe");
+    if !exe.is_file() {
+        bail!("zez.exe was not found next to the app: {}", exe.display());
+    }
+    Ok(exe)
+}
+
+/// Runs a job on another thread, and sends what came of it.
+pub fn spawn(ctx: &egui::Context, layout: &Layout, job: Job, tx: &Sender<Done>) {
+    let (ctx, layout, tx) = (ctx.clone(), layout.clone(), tx.clone());
+    thread::spawn(move || {
+        let outcome: Result<String> = match job {
+            Job::Start => zez_exe().and_then(|exe| daemon::start(&layout, &exe)).map(|state| {
+                let mut text = t("The services are running.");
+                for note in &state.notes {
+                    text.push('\n');
+                    text.push_str(note);
+                }
+                text
+            }),
+            Job::Stop => daemon::stop(&layout).map(|was_running| {
+                if was_running { t("The services are stopped.") } else { t("Zeezou was not running.") }
+            }),
+            Job::Backup => backup_all(&layout),
+            Job::Service { id, start } => zez_exe().and_then(|exe| {
+                if start {
+                    let started = daemon::start_services(&layout, &exe, std::slice::from_ref(&id))?;
+                    Ok(if started.is_empty() {
+                        tf("{} was already running.", &[&id])
+                    } else {
+                        tf("Started {}.", &[&id])
+                    })
+                } else {
+                    let stopped = daemon::stop_services(&layout, std::slice::from_ref(&id))?;
+                    Ok(if stopped.is_empty() {
+                        tf("{} was already stopped.", &[&id])
+                    } else {
+                        tf("Stopped {}.", &[&id])
+                    })
+                }
+            }),
+            Job::Install(m) => {
+                install::install_manifest(&layout, &m).map(|()| tf("Installed {} {}.", &[&m.name, &m.version]))
+            }
+        };
+        let done = match outcome {
+            Ok(text) => Done { ok: true, text },
+            Err(e) => Done { ok: false, text: for_the_app(&format!("{e:#}")) },
+        };
+        let _ = tx.send(done);
+        ctx.request_repaint();
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::for_the_app;
+
+    #[test]
+    fn a_command_hint_becomes_a_pointer_to_packages() {
+        assert_eq!(
+            for_the_app("php is not installed. Run: zez install php"),
+            "php is not installed. Open Packages to install it."
+        );
+        assert_eq!(for_the_app("Nothing to change."), "Nothing to change.");
+    }
+}

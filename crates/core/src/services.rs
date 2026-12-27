@@ -103,8 +103,9 @@ fn is_site_name(name: &str) -> bool {
         && name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
 }
 
-/// Every folder in `www/`, split into usable site names and the rest. A demo is created when empty.
-fn site_folders(layout: &Layout) -> Result<(Vec<String>, Vec<String>)> {
+/// Every folder in `www/`, split into usable site names and the rest.
+/// With `create_demo`, a demo site is created when there is none.
+fn site_folders(layout: &Layout, create_demo: bool) -> Result<(Vec<String>, Vec<String>)> {
     let mut all: Vec<String> = fs::read_dir(layout.www())?
         .flatten()
         .filter(|e| e.path().is_dir())
@@ -113,13 +114,41 @@ fn site_folders(layout: &Layout) -> Result<(Vec<String>, Vec<String>)> {
         .collect();
     all.sort();
     let (mut names, skipped): (Vec<_>, Vec<_>) = all.into_iter().partition(|n| is_site_name(n));
-    if names.is_empty() {
+    if names.is_empty() && create_demo {
         let dir = layout.www().join("demo");
         fs::create_dir_all(&dir)?;
         fs::write(dir.join("index.php"), "<?php\necho 'Zeezou is running PHP ', PHP_VERSION;\n")?;
         names.push("demo".into());
     }
     Ok((names, skipped))
+}
+
+/// Turns what a person typed into a site name: lowercase letters and digits, with single hyphens between them.
+pub fn clean_site_name(text: &str) -> String {
+    let mut name = String::new();
+    for c in text.trim().to_lowercase().chars() {
+        if c.is_ascii_alphanumeric() {
+            name.push(c);
+        } else if !name.is_empty() && !name.ends_with('-') {
+            name.push('-');
+        }
+    }
+    name.trim_end_matches('-').to_string()
+}
+
+/// Makes the folder `www/<name>` with a first page, and returns the name that it got.
+pub fn create_site(layout: &Layout, text: &str) -> Result<String> {
+    let name = clean_site_name(text);
+    if name.is_empty() {
+        bail!("Type a name first. Use letters and digits.");
+    }
+    let dir = layout.www().join(&name);
+    if dir.exists() {
+        bail!("{name} already exists. Choose another name.");
+    }
+    fs::create_dir_all(&dir)?;
+    fs::write(dir.join("index.php"), "<?php\n\necho 'Hello from Zeezou';\n")?;
+    Ok(name)
 }
 
 /// A series has one data folder, so it can run one version only.
@@ -137,12 +166,22 @@ fn add_by_series(list: &mut Vec<App>, app: App) -> Result<()> {
     Ok(())
 }
 
+/// What one start would run. Creates a demo site when there are no sites.
 pub fn plan(layout: &Layout) -> Result<Plan> {
+    build_plan(layout, true)
+}
+
+/// Like `plan`, but creates nothing, for a screen that only looks.
+pub fn preview(layout: &Layout) -> Result<Plan> {
+    build_plan(layout, false)
+}
+
+fn build_plan(layout: &Layout, create_demo: bool) -> Result<Plan> {
     let settings = layout.settings()?;
     let pick = |name: &str| selected(layout, name, settings.versions.get(name).map(String::as_str));
     let mut php = vec![pick("php")?];
     let mut mysql = vec![pick("mysql")?];
-    let (names, skipped) = site_folders(layout)?;
+    let (names, skipped) = site_folders(layout, create_demo)?;
     let mut chosen = Vec::new();
     for name in names {
         let site = settings.sites.get(&name);
@@ -274,6 +313,17 @@ pub fn check_runtime(plan: &Plan) -> Result<()> {
     Ok(())
 }
 
+/// Fails when another program listens on the port.
+pub fn check_port(label: &str, port: u16) -> Result<()> {
+    match win::listeners().iter().find(|(p, _)| *p == port) {
+        Some((_, pid)) => bail!(
+            "port {port} ({label}) is used by {} (pid {pid}). Stop that program, or set another port.",
+            win::process_name(*pid)
+        ),
+        None => Ok(()),
+    }
+}
+
 pub fn check_ports(plan: &Plan, ports: &Ports) -> Result<()> {
     let listening = win::listeners();
     let mut needed = vec![("Nginx".to_string(), ports.http)];
@@ -395,7 +445,7 @@ pub fn nginx_command(layout: &Layout, plan: &Plan) -> Command {
 
 #[cfg(test)]
 mod tests {
-    use super::{App, add_by_series, choose, is_site_name, ports};
+    use super::{App, add_by_series, choose, clean_site_name, is_site_name, ports};
     use crate::layout::Ports;
 
     #[test]
@@ -404,6 +454,15 @@ mod tests {
         for bad in ["", "-x", "My_App", "a.b", "a b"] {
             assert!(!is_site_name(bad), "{bad}");
         }
+    }
+
+    #[test]
+    fn typed_text_becomes_a_site_name() {
+        assert_eq!(clean_site_name("My Blog!"), "my-blog");
+        assert_eq!(clean_site_name("  --a__b  "), "a-b");
+        assert_eq!(clean_site_name("school-app"), "school-app");
+        assert_eq!(clean_site_name("???"), "");
+        assert!(is_site_name(&clean_site_name("Toko Kopi #2")));
     }
 
     #[test]

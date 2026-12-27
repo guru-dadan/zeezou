@@ -1,7 +1,7 @@
 ; Inno Setup script for the Zeezou installer.
 ;
 ; The release workflow compiles it with:
-;   ISCC /DAppVersion=0.0.1 /DSourceDir=<folder with zez.exe, packages, README.md, LICENSE> /DOutputDir=<folder> installer\zeezou.iss
+;   ISCC /DAppVersion=0.0.1 /DSourceDir=<folder with zez.exe, zeezou.exe, packages, README.md, LICENSE> /DOutputDir=<folder> installer\zeezou.iss
 ;
 ; The installer is for one user and asks for no admin rights. Zeezou keeps its sites, databases,
 ; and downloaded programs next to zez.exe, so it must live in a folder the user can write to.
@@ -39,7 +39,7 @@ OutputBaseFilename=zez-{#AppVersion}-windows-x86_64-setup
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
-UninstallDisplayIcon={app}\zez.exe
+UninstallDisplayIcon={app}\zeezou.exe
 ChangesEnvironment=yes
 ; Ending zez by force would end MySQL without a clean shutdown, so the script runs "zez stop" itself.
 CloseApplications=no
@@ -53,12 +53,17 @@ Name: "addtopath"; Description: "Add zez to the PATH, so that you can type zez i
 
 [Files]
 Source: "{#SourceDir}\zez.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#SourceDir}\zeezou.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\packages\*"; DestDir: "{app}\packages"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#SourceDir}\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
+Name: "{group}\Zeezou"; Filename: "{app}\zeezou.exe"
 Name: "{group}\Zeezou folder"; Filename: "{app}"
+
+[Run]
+Filename: "{app}\zeezou.exe"; Description: "Open Zeezou"; Flags: nowait postinstall skipifsilent
 
 [UninstallRun]
 Filename: "{app}\zez.exe"; Parameters: "stop"; Flags: runhidden skipifdoesntexist; RunOnceId: "StopZeezou"
@@ -186,6 +191,8 @@ begin
   Exe := ExpandConstant('{app}\zez.exe');
   if FileExists(Exe) then
     Exec(Exe, 'stop', ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  // The window of the app is closed, so that its file can be replaced. It keeps nothing to save.
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/IM zeezou.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);

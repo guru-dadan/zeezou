@@ -1,0 +1,132 @@
+# AGENTS.md
+
+Shared notes for anyone who works on Zeezou, human or AI. Read this first. The [README](README.md) says what Zeezou is for its users, and the [roadmap](ROADMAP.md) says what comes next. This file says how the project works inside, and how to change it without breaking it.
+
+## What this is
+
+Zeezou is a free, portable local server manager. The command is `zez`. It downloads PHP, Nginx, MySQL, and Mailpit, checks each download against a SHA-256 checksum, and runs them from one folder. Today it runs on Windows only. Linux is planned for v0.4 and macOS for v0.6. The core is Rust. The desktop app, `zeezou.exe`, uses egui, a Rust GUI library, so it is one program with no web view and no JavaScript.
+
+These principles settle most arguments:
+
+1. Free, with nothing locked.
+2. Portable. Everything lives in one folder. No registry entries and no Windows service, except two that the person turns on: adding Zeezou to the PATH in the setup, and opening the app at sign-in.
+3. No admin rights by default. Features that need them are optional.
+4. Every download has a known source and a checksum.
+5. Native. No WSL, Docker, or virtual machine.
+6. Services listen on `127.0.0.1` only.
+
+## Two kinds of version number
+
+- The crate version in `Cargo.toml` is the number of a build. It started at `0.0.1`. The release workflow refuses a version that is not higher than the last tag.
+- The names `v0.1`, `v0.2`, and so on in the roadmap are milestones, not builds. Builds before the v0.1 milestone are numbered `0.0.x`.
+
+## Repository map
+
+| Path | What it does |
+|---|---|
+| `crates/cli/src/main.rs` | `zez`, the command line (clap): `install`, `use`, `update`, `db`, `start`, `stop`, `status`, and a hidden `daemon`. |
+| `crates/app/src/` | `zeezou`, the desktop app (egui). `app.rs` is the window, `views.rs` the pages, `tree.rs` the folder tree and the folder and file pages, `data.rs` what the pages read and the jobs that take a while, `theme.rs` the colors, `widgets.rs` the menu row, `i18n.rs` the words in English and Bahasa Indonesia, and `devshot.rs` the debug-only screenshot hooks. |
+| `crates/core/src/layout.rs` | The portable folder, `ZEZ_HOME`, and `zeezou.toml` (ports, chosen versions, per-site choices, the app's theme). |
+| `crates/core/src/manifest.rs` | Package manifests and the version rules: `series`, `update_scope`, `version_key`. |
+| `crates/core/src/install.rs` | Download, verify SHA-256, extract. |
+| `crates/core/src/services.rs` | What is installed, `plan()` and `preview()`, port allocation, `create_site`, and the generated PHP and Nginx files. |
+| `crates/core/src/mysql.rs` | One MySQL series: config, first start, backup, version record, shutdown. |
+| `crates/core/src/daemon.rs` | The background process, its state file, and how the programs talk to it. |
+| `crates/core/src/db.rs` | `zez db export` and `zez db import`. |
+| `crates/core/src/update.rs` | `zez update`, and `pending()`, the list of updates that the app shows too. |
+| `crates/core/src/win.rs` | The few Windows calls: Job Object, listening ports, a free port. |
+| `packages/*.toml` | Package manifests. Every release ships them. |
+| `installer/zeezou.iss` | The Inno Setup script for the setup program. |
+| `.github/workflows/release.yml` | The manual release workflow. `.github/scripts/check-version.sh` is its version gate. |
+| `docs/` | `mysql.md`, `releasing.md`, and `stage-0.md` (what the feasibility tests found). |
+
+## The folder at run time
+
+Both programs keep everything in the folder that holds them, or in the folder named by `ZEZ_HOME`. `zeezou.exe` starts the services through the `zez.exe` that sits next to it. An empty `ZEZ_HOME` counts as not set.
+
+```text
+zez.exe, zeezou.exe, packages/, README.md, LICENSE
+zeezou.toml            optional settings
+apps/<name>/<version>/ programs: php, nginx, mysql, mailpit. Several versions can sit side by side.
+config/                generated on every start, except the MySQL password files
+data/mysql-<series>/   databases, one folder per MySQL series
+data/backups/          copies of MySQL data, made before another version opens it
+data/exports/          SQL files from `zez db export`
+data/mailpit/          caught email
+data/zez/              daemon.lock, state.toml, stop, and MySQL version records
+logs/  www/<site>/  downloads/  temp/
+```
+
+Updates only add folders to `apps/` and replace `zez.exe`, `zeezou.exe`, and `packages/`. They never touch `data/`, `config/`, `www/`, or `zeezou.toml`. Keep it that way.
+
+## How it works
+
+- `zez start` checks what it can, starts `zez daemon` hidden, and waits for `data/zez/state.toml` to say `running` or `failed`.
+- The daemon holds `data/zez/daemon.lock`, opened without sharing, so "is it running?" is a lock test. It puts itself in a Windows Job Object that kills all its children when it ends, so nothing outlives it. It starts the services and waits until a process of its own listens on each port. A live process alone proves nothing.
+- `zez stop` writes `data/zez/stop`. The daemon asks Nginx and MySQL to shut down cleanly. php-cgi and Mailpit have no shutdown command and are ended.
+- `zez start php` and `zez stop mysql-9.7` act on one service. Each service has an id (`nginx`, `mailpit`, `php-<version>`, `mysql-<series>`), and a name such as `php` stands for every service that starts with it. The program that asks writes an order file in `data/zez/commands/`, and the daemon answers with a `.done` file next to it. If Zeezou is not running, the first start runs `zez daemon --idle`, which starts no service until it is asked. `state.toml` lists every service with its status.
+- `services::plan()` reads `zeezou.toml` and `www/`. Each folder in `www/` is a site, served at `<name>.localhost:<port>`. Names use `a-z`, `0-9`, and `-`. A `public/index.php` makes `public/` the root.
+- PHP runs as `php-cgi` with 4 workers, one port per PHP version, so sites can use different versions at once.
+- MySQL runs one server per series (`8.4`, `9.7`). A series has one data folder and runs one version. The default series keeps the `mysql` port. The other series in use get the next free ports. Nginx hands each site `ZEZ_MYSQL_HOST`, `ZEZ_MYSQL_PORT`, and `ZEZ_MYSQL_VERSION` as FastCGI parameters, which is why sites should read the port instead of writing it down.
+- When a different MySQL version is about to open a data folder, `mysql.rs` copies the folder to `data/backups/` first. The version that last opened it is recorded in `data/zez/mysql-<series>.version`.
+- `update_scope` decides what an update is: MySQL and PHP inside a series, Mailpit inside a major version. A new series is another product with its own empty data. Moving databases is `zez db export` and `zez db import`.
+
+More on MySQL: [docs/mysql.md](docs/mysql.md).
+
+## Build and check
+
+```powershell
+cargo build --workspace
+cargo fmt --check
+cargo clippy --workspace --all-targets --locked
+cargo test --locked --workspace
+```
+
+- `.cargo/config.toml` links the C runtime statically, so `zez.exe` starts on a PC without the Visual C++ runtime.
+- `rustfmt.toml` sets `max_width = 120`. Run `cargo fmt` before you finish.
+- The crate does not compile on other systems on purpose (`compile_error!` in `main.rs`).
+- CI runs `cargo test --locked --workspace` and `cargo build --release --locked`, so `Cargo.lock` must match the manifests.
+- The first build of the app compiles egui and wgpu, which takes minutes. On a weak PC, run it at low priority with `CARGO_BUILD_JOBS=2`.
+
+## Conventions
+
+- Write docs and messages in plain English with short sentences. Say what to do next in an error.
+- Errors use `anyhow` with context. Do not panic on bad input.
+- Paths written into Nginx, PHP, and MySQL config files use forward slashes (`layout::slashes`).
+- Never write outside the portable folder. Never bind to `0.0.0.0`.
+- Downloads are `https://` only, except `file:///` for tests. Every manifest has a SHA-256 and at least one URL. Extra URLs must serve the same file.
+- Tick a roadmap box only after the feature ran for real.
+- Unit tests sit next to the code in `#[cfg(test)]` modules.
+
+## Testing with real processes
+
+Unit tests do not start services. To test `zez` for real:
+
+1. Make a scratch folder outside the repository and point `ZEZ_HOME` at it. Set `zeezou.toml` to ports that nothing else uses.
+2. Install packages by `file:///` manifests, or link existing program folders with directory junctions instead of copying hundreds of megabytes.
+3. Give every step a time limit, and stop the services in a `finally` block. Stop only the processes you started.
+4. Remove a junction with `cmd /c rmdir <link>`. Never delete it recursively, because that can delete the target.
+
+## The desktop app
+
+- It calls `zeezou-core` directly. A start or a stop runs on another thread, so the window never waits. The window reads the state again every 1.5 seconds, and the services keep running when the window is closed.
+- It writes nothing outside its folder, with one exception that is off until the person turns it on: "Open Zeezou when the computer starts" sets one value, `Zeezou`, under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, and clearing the box removes it. `eframe`'s `persistence` feature is not on. The theme, the language, and starting the services when the app opens are kept in `zeezou.toml`.
+- Every text that a person reads goes through `t("English text")` or `tf("... {} ...", &[args])` in `i18n.rs`, and needs an entry in its table. A test scans the source and fails for a text with no entry. Messages from the core stay in English.
+- A page for something that does not exist yet is shown dimmed with a short note, never as if it worked.
+- Debug builds have hooks for testing without a mouse (`devshot.rs`). `ZEZ_APP_VIEW` opens a page, `ZEZ_APP_ACTION` runs `start`, `stop`, `backup`, `language:<en or id>`, `service:start:<id>`, `service:stop:<id>`, `site:<text>`, `choose:<package>:<value>:<site>`, or `install:<name>:<version>` (several can be joined by `+`), `ZEZ_APP_SIZE` sets the window size such as `760x560`, and `ZEZ_APP_SHOT` saves a `.bmp` picture and closes the app. Windows PowerShell can turn the picture into a PNG with `System.Drawing`. A release build has none of this.
+- A click on a button is not covered by those hooks. The jobs behind the buttons are.
+
+## Releasing
+
+A release is built by hand from GitHub Actions and is refused when its version is not higher than the last tag. See [docs/releasing.md](docs/releasing.md). Never change `AppId` in `installer/zeezou.iss`: Windows uses it to know that a new setup is an update.
+
+## Easy to get wrong
+
+- On Windows a process can listen on `127.0.0.1:P` while another program holds `0.0.0.0:P`. A running process does not prove that it owns its port.
+- `mysqladmin ping` succeeds even when the password is wrong. The first start proves the password with a real query.
+- The MySQL init file holds the new root password until MySQL is ready. It must always be removed.
+- MySQL refuses to go back to an older series after it upgraded the files. That is why each series has its own folder.
+- Windows PowerShell 5.1 writes backslashes into zip entries with `Compress-Archive`. The runner uses PowerShell 7, which does not.
+- Inno Setup's uninstall step type is `TUninstallStep`. The PATH code keeps a trailing `;` and every other entry, so that uninstalling restores the exact old text.
+- Antivirus programs can slow the first start of a new unsigned `.exe` and can re-sign HTTPS traffic. Downloads use the Windows certificate store for this reason.
+- `.gitattributes` keeps `*.sh` files on LF. A CRLF script fails on the Linux runner.
