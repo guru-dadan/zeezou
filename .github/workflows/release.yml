@@ -1,16 +1,32 @@
 name: Release
 
 # This runs only when someone clicks "Run workflow" on the Actions page. Nothing starts it by itself.
+# The boxes on that page choose the systems to build. Only Windows is ticked at first.
 #
 # It builds the version written in Cargo.toml, and refuses when that version is not
 # higher than the last build. Each build leaves a git tag named v<version>.
 #
-# Every release has three downloads and a checksum list:
-#   setup.exe     installs Zeezou for the current user
-#   portable.zip  runs from any folder, nothing is installed
-#   update.zip    only the program files, to unzip over an older version
+# Every release has these downloads and a checksum list, for each system
+# (windows-x86_64, linux-x86_64, macos-aarch64, macos-x86_64):
+#   setup.exe      installs ZeeZou for the current user (Windows only)
+#   portable.zip   runs from any folder, nothing is installed (portable.tar.gz on Linux and macOS)
+#   update.zip     only the program files, which the app downloads to update itself
+# Only the Windows build has been run for real. The others are built, and tested where they can be.
 on:
   workflow_dispatch:
+    inputs:
+      windows:
+        description: Build for Windows (x86_64)
+        type: boolean
+        default: true
+      linux:
+        description: Build for Linux (x86_64)
+        type: boolean
+        default: false
+      macos:
+        description: Build for macOS (Apple silicon and Intel)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -26,6 +42,8 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
+      platforms: ${{ steps.systems.outputs.platforms }}
+      unix: ${{ steps.systems.outputs.unix }}
     steps:
       - name: Build from main only
         if: github.ref != 'refs/heads/main'
@@ -42,9 +60,38 @@ jobs:
         id: version
         run: bash .github/scripts/check-version.sh
 
+      - name: Systems to build
+        id: systems
+        env:
+          WINDOWS: ${{ inputs.windows }}
+          LINUX: ${{ inputs.linux }}
+          MACOS: ${{ inputs.macos }}
+        run: |
+          platforms=""
+          unix=()
+          if [ "$WINDOWS" = "true" ]; then platforms="$platforms windows-x86_64"; fi
+          if [ "$LINUX" = "true" ]; then
+            platforms="$platforms linux-x86_64"
+            unix+=('{"platform":"linux-x86_64","os":"ubuntu-latest","target":""}')
+          fi
+          if [ "$MACOS" = "true" ]; then
+            platforms="$platforms macos-aarch64 macos-x86_64"
+            unix+=('{"platform":"macos-aarch64","os":"macos-latest","target":""}')
+            unix+=('{"platform":"macos-x86_64","os":"macos-latest","target":"x86_64-apple-darwin"}')
+          fi
+          if [ -z "$platforms" ]; then
+            echo "::error::Tick at least one system to build."
+            exit 1
+          fi
+          list=$(IFS=,; echo "[${unix[*]}]")
+          echo "Building:$platforms"
+          echo "platforms=${platforms# }" >> "$GITHUB_OUTPUT"
+          echo "unix=$list" >> "$GITHUB_OUTPUT"
+
   build:
     name: Build for Windows
     needs: check
+    if: ${{ inputs.windows }}
     runs-on: windows-latest
     env:
       VERSION: ${{ needs.check.outputs.version }}
@@ -111,57 +158,131 @@ jobs:
             throw "Inno Setup did not create dist\$name-setup.exe."
           }
 
-      - name: Checksums
-        shell: pwsh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: files-windows-x86_64
+          path: dist/*
+          if-no-files-found: error
+
+  build-unix:
+    name: Build for ${{ matrix.platform }}
+    needs: check
+    if: ${{ needs.check.outputs.unix != '[]' }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: true
+      # The list comes from the boxes ticked in Run workflow. The Intel Mac is built on the
+      # Apple silicon runner, where the program cannot be started, so it is not run.
+      matrix:
+        include: ${{ fromJSON(needs.check.outputs.unix) }}
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+      PLATFORM: ${{ matrix.platform }}
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Libraries the app needs on Linux
+        if: runner.os == 'Linux'
         run: |
-          $lines = Get-ChildItem dist -File | Sort-Object Name | ForEach-Object {
-            "{0}  {1}" -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower(), $_.Name
-          }
-          # One line per file, ended by LF, so that sha256sum can read it on any system.
-          [IO.File]::WriteAllText((Join-Path $PWD "dist\SHA256SUMS.txt"), ($lines -join "`n") + "`n")
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-dev libwayland-dev libx11-dev libxcb1-dev libgl1-mesa-dev
+
+      - name: Add the Rust target
+        if: matrix.target != ''
+        run: rustup target add "$TARGET"
+
+      # The tests were written on Windows. Some still use Windows names, so a failure here
+      # is shown as a warning and does not stop the release.
+      - name: Test
+        if: matrix.target == ''
+        continue-on-error: true
+        run: cargo test --locked --workspace
+
+      - name: Build
+        run: |
+          flags=(--release --locked)
+          if [ -n "$TARGET" ]; then flags+=(--target "$TARGET"); fi
+          cargo build "${flags[@]}"
+
+      - name: Collect the files
+        run: |
+          bin=target/release
+          if [ -n "$TARGET" ]; then bin="target/$TARGET/release"; fi
+          [ -f "$bin/zez" ] || { echo "::error::zez was not built."; exit 1; }
+          [ -f "$bin/zeezou" ] || { echo "::error::zeezou was not built."; exit 1; }
+          if [ -z "$TARGET" ]; then
+            reported=$("$bin/zez" --version | cut -d' ' -f2)
+            [ "$reported" = "$VERSION" ] || { echo "::error::zez reports $reported, but Cargo.toml says $VERSION."; exit 1; }
+          fi
+          name="zez-$VERSION-$PLATFORM"
+          mkdir -p "stage/$name" dist
+          cp "$bin/zez" "$bin/zeezou" README.md LICENSE "stage/$name"
+          cp -r packages "stage/$name"
+          chmod 755 "stage/$name/zez" "stage/$name/zeezou"
+          # tar keeps the permission to run. The zip is the update: no top folder, only the programs and manifests.
+          tar -C stage -czf "dist/$name-portable.tar.gz" "$name"
+          (cd "stage/$name" && zip -r -X "$GITHUB_WORKSPACE/dist/$name-update.zip" zez zeezou packages)
 
       - uses: actions/upload-artifact@v7
         with:
-          name: release-files
+          name: files-${{ matrix.platform }}
           path: dist/*
           if-no-files-found: error
 
   release:
     name: Publish the release
-    needs: [check, build]
+    needs: [check, build, build-unix]
+    # A box that was not ticked skips its job. Only a failed or cancelled build stops the release.
+    if: ${{ !cancelled() && needs.check.result == 'success' && !contains(needs.*.result, 'failure') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write # creates the tag and the release
     env:
       VERSION: ${{ needs.check.outputs.version }}
+      PLATFORMS: ${{ needs.check.outputs.platforms }}
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/download-artifact@v8
         with:
-          name: release-files
+          pattern: files-*
+          merge-multiple: true
 
-      - name: The files must match their checksums
-        run: sha256sum --check --strict SHA256SUMS.txt
+      - name: Every system must have its files
+        run: |
+          for platform in $PLATFORMS; do
+            [ -f "zez-$VERSION-$platform-update.zip" ] || { echo "::error::The update zip for $platform is missing."; exit 1; }
+          done
+
+      # One line per file, so that sha256sum can read it on any system.
+      - name: Checksums
+        run: |
+          sha256sum zez-* | sort -k2 > SHA256SUMS.txt
+          sha256sum --check --strict SHA256SUMS.txt
 
       # This fails when the tag or the release already exists, a second guard after the check job.
       - name: Create the release
         run: |
-          name="zez-$VERSION-windows-x86_64"
           flags=(--generate-notes)
           case "$VERSION" in 0.*) flags+=(--prerelease) ;; esac
           notes=$(cat <<'NOTES'
           Which file to download:
 
-          - **setup.exe** installs Zeezou for the current user. It needs no admin rights.
-          - **portable.zip** runs from any folder. Nothing is installed.
-          - **update.zip** upgrades an older copy. Run `zez stop`, then unzip it over the old folder. Your sites, databases, and settings are kept.
+          Each file name holds the system: windows-x86_64, linux-x86_64, macos-aarch64 (Apple silicon), or macos-x86_64 (Intel). A release holds only the systems that were ticked when it was built.
+
+          - **setup.exe** installs ZeeZou for the current user (Windows only). It needs no admin rights.
+          - **portable.zip** or **portable.tar.gz** runs from any folder. Nothing is installed.
+          - **update.zip** upgrades an older copy. The app downloads it by itself. By hand, run `zez stop`, then unzip it over the old folder. Your sites, databases, and settings are kept.
           - **SHA256SUMS.txt** lists the checksum of each file.
 
-          The files are not signed yet, so Windows SmartScreen may show a warning.
+          Only the Windows files have been run for real. The Linux and macOS files are built, but nobody has tried them yet, and they cannot install PHP, Nginx, or MySQL yet.
+          The files are not signed yet, so Windows SmartScreen and macOS Gatekeeper may show a warning.
           NOTES
           )
           gh release create "v$VERSION" \
-            "$name-setup.exe" "$name-portable.zip" "$name-update.zip" SHA256SUMS.txt \
+            zez-"$VERSION"-* SHA256SUMS.txt \
             --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" \
             --title "zez $VERSION" \

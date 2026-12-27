@@ -1,4 +1,4 @@
-//! `zez`, the command line of Zeezou.
+//! `zez`, the command line of ZeeZou.
 
 use std::path::PathBuf;
 
@@ -7,10 +7,10 @@ use clap::{Parser, Subcommand};
 
 use zeezou_core::daemon::ServiceStatus;
 use zeezou_core::layout::Layout;
-use zeezou_core::{daemon, db, install, services, update, win};
+use zeezou_core::{daemon, db, install, services, sys, update};
 
 #[derive(Parser)]
-#[command(name = "zez", version, about = "Zeezou: your dev stack, unzipped and ready.")]
+#[command(name = "zez", version, about = "ZeeZou: your dev stack, unzipped and ready.")]
 struct Cli {
     #[command(subcommand)]
     command: Command,
@@ -51,7 +51,7 @@ enum Command {
     },
     /// Shut the services down, or only the services that are named
     Stop {
-        /// Such as php, mysql-9.7, or nginx. Without a name, every service stops, and so does Zeezou.
+        /// Such as php, mysql-9.7, or nginx. Without a name, every service stops, and so does ZeeZou.
         services: Vec<String>,
     },
     /// Show what is running
@@ -128,7 +128,7 @@ fn run(command: Command) -> Result<()> {
                 } else {
                     println!("Started {}.", started.join(", "));
                 }
-                daemon::read_state(&layout).context("Zeezou stopped")?
+                daemon::read_state(&layout).context("ZeeZou stopped")?
             };
             print_services(&state);
             print_sites(&state);
@@ -142,7 +142,7 @@ fn run(command: Command) -> Result<()> {
                 if daemon::stop(&layout)? {
                     println!("Stopped.");
                 } else {
-                    println!("Zeezou is not running.");
+                    println!("ZeeZou is not running.");
                 }
             } else {
                 let stopped = daemon::stop_services(&layout, &services)?;
@@ -158,7 +158,7 @@ fn run(command: Command) -> Result<()> {
                 print_services(&state);
                 print_sites(&state);
             }
-            None => println!("Zeezou is stopped."),
+            None => println!("ZeeZou is stopped."),
         },
         Command::Daemon { idle } => daemon::run(&layout, idle)?,
     }
@@ -166,7 +166,7 @@ fn run(command: Command) -> Result<()> {
 }
 
 fn print_services(state: &daemon::State) {
-    let listening = win::listeners();
+    let listening = sys::listeners();
     for s in &state.services {
         let status = match s.status {
             ServiceStatus::Stopped => "stopped",

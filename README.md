@@ -1,12 +1,12 @@
-# Zeezou
+# ZeeZou
 
 **Your dev stack, unzipped and ready.**
 
-Zeezou is a free, portable local server manager for Windows, Linux, and macOS. Download PHP, Nginx, MySQL, and other tools, run them from one folder, and switch versions when you need to. No installer is needed, and there are no license keys.
+ZeeZou is a free, portable local server manager for Windows, Linux, and macOS. Download PHP, Nginx, MySQL, and other tools, run them from one folder, and switch versions when you need to. No installer is needed, and there are no license keys.
 
 > **Status: early development.** There is no release yet. `install`, `start`, `stop`, and `status` work on Windows when built from source; the other commands below show the intended design. See the [roadmap](ROADMAP.md) for progress.
 
-## Why Zeezou
+## Why ZeeZou
 
 - **Free, with nothing locked.** No site limits, trials, or paid tier.
 - **Portable.** Everything lives in one folder. Delete the folder and it is gone.
@@ -17,7 +17,7 @@ Zeezou is a free, portable local server manager for Windows, Linux, and macOS. D
 
 ## Planned usage
 
-Zeezou is the name of the app. `zez` is the command you type.
+ZeeZou is the name of the app. `zez` is the command you type.
 
 ```sh
 zez install php@8.4 nginx mysql mailpit   # download and verify packages
@@ -37,7 +37,7 @@ You need [Rust](https://rustup.rs) with the MSVC toolchain.
 cargo build --release
 ```
 
-This makes two programs in `target\release`: `zez.exe`, the command, and `zeezou.exe`, the desktop app. The app does what the command does, in a window: it starts and stops the services (all together, or one by one), lists the sites, installs packages, backs up the databases, and shows the Zeezou folder. It speaks English and Bahasa Indonesia, and the language of Windows is the default. Run it with `.\target\release\zeezou.exe`. It can tell you when a newer version is released: turn on "Check for updates automatically" in Settings, or press "Check now". It then asks github.com for the newest version number, and sends nothing about you. It does not install the update for you: it opens the download page. It puts an icon in the notification area, with a dot that is green when all the services run. A click on it opens the window, and its menu can start and stop the services and quit the app. In Settings you can choose that closing the window keeps Zeezou in the tray. There is one window for each folder: starting it again shows the one that runs.
+This makes two programs in `target\release`: `zez.exe`, the command, and `zeezou.exe`, the desktop app. The app does what the command does, in a window: it starts and stops the services (all together, or one by one), lists the sites, installs packages, backs up the databases, and shows the ZeeZou folder. It speaks English and Bahasa Indonesia, and the language of Windows is the default. Run it with `.\target\release\zeezou.exe`. It can tell you when a newer version is released: it checks once each time it opens (you can turn this off in Settings), or you can press "Check now". It then asks github.com for the newest version number, and sends nothing about you. When there is a new version, the note has a button "Update and restart": it downloads the new version, checks its checksum, stops the services, replaces the program, and starts it again by itself. Your sites, databases, and settings are not touched. It puts an icon in the notification area, with a dot that is green when all the services run. A click on it opens the window, and its menu can start and stop the services and quit the app. In Settings you can choose that closing the window keeps ZeeZou in the tray. There is one window for each folder: starting it again shows the one that runs.
 
 The command can start and stop one service too:
 
@@ -130,15 +130,15 @@ Versions start at 0.0.1. A release is built by hand from GitHub Actions, and a v
 
 | File | Use it to |
 |---|---|
-| `zez-<version>-windows-x86_64-setup.exe` | Install Zeezou for your user account. No admin rights are needed. It can add `zez` to your PATH. |
-| `zez-<version>-windows-x86_64-portable.zip` | Run Zeezou from any folder. Nothing is installed. |
+| `zez-<version>-windows-x86_64-setup.exe` | Install ZeeZou for your user account. No admin rights are needed. It can add `zez` to your PATH. |
+| `zez-<version>-windows-x86_64-portable.zip` | Run ZeeZou from any folder. Nothing is installed. |
 | `zez-<version>-windows-x86_64-update.zip` | Upgrade an older copy. |
 
-To upgrade, run `zez stop`, then either run the newer setup, or unzip the update file over your Zeezou folder and replace the files. Your sites, databases, downloaded programs, and settings are kept. The files are not signed yet, so Windows SmartScreen may show a warning. Each release also lists a SHA-256 checksum for every file. See [docs/releasing.md](docs/releasing.md).
+To upgrade, run `zez stop`, then either run the newer setup, or unzip the update file over your ZeeZou folder and replace the files. Your sites, databases, downloaded programs, and settings are kept. The files are not signed yet, so Windows SmartScreen may show a warning. Each release also lists a SHA-256 checksum for every file. See [docs/releasing.md](docs/releasing.md).
 
 ## Can I use it in production?
 
-Zeezou is designed and documented for local development. Its defaults favor convenience: services listen only on your own computer, and error messages are shown in full.
+ZeeZou is designed and documented for local development. Its defaults favor convenience: services listen only on your own computer, and error messages are shown in full.
 
 A hardened server mode is being considered for after v1.0. Until it exists, use a regular Linux server or containers for public sites.
 
@@ -148,4 +148,4 @@ The project is at an early stage, so ideas and testing on different systems are 
 
 ## License
 
-Zeezou is licensed under GPL-3.0. Packages that Zeezou downloads keep their own licenses.
+ZeeZou is licensed under GPL-3.0. Packages that ZeeZou downloads keep their own licenses.

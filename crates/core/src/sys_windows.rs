@@ -1,7 +1,11 @@
 //! The few Windows calls that the standard library does not cover.
 
+use std::fs::File;
+use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::io::AsRawHandle;
+use std::os::windows::process::CommandExt;
 use std::path::Path;
+use std::process::Command;
 
 use anyhow::{Result, bail};
 use windows_sys::Win32::Foundation::{
@@ -21,10 +25,40 @@ use windows_sys::Win32::System::Registry::{
     HKEY, HKEY_CURRENT_USER, KEY_QUERY_VALUE, KEY_SET_VALUE, REG_OPTION_NON_VOLATILE, REG_SZ, RegCloseKey,
     RegCreateKeyExW, RegDeleteKeyW, RegDeleteValueW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW,
 };
-use windows_sys::Win32::System::Threading::{CreateEventW, CreateMutexW, INFINITE, SetEvent, WaitForSingleObject};
 use windows_sys::Win32::System::Threading::{
-    GetCurrentProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+    CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW, CreateEventW, CreateMutexW, INFINITE, SetEvent, WaitForSingleObject,
 };
+use windows_sys::Win32::System::Threading::{
+    GetCurrentProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, QueryFullProcessImageNameW,
+};
+
+/// The name of a program file: `php-cgi.exe` here, `php-cgi` on Linux and macOS.
+pub fn exe(name: &str) -> String {
+    format!("{name}.exe")
+}
+
+/// The part of the names of release files that says which system and processor they are for.
+pub const PLATFORM: &str = "windows-x86_64";
+
+/// A program of ZeeZou runs without a console window.
+pub fn hide_window(command: &mut Command) -> &mut Command {
+    command.creation_flags(CREATE_NO_WINDOW)
+}
+
+/// The background process has no window and lives on after the program that started it ends.
+pub fn background(command: &mut Command) -> &mut Command {
+    command.creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP)
+}
+
+/// A program that goes on after this one ends, in a group of its own.
+pub fn new_group(command: &mut Command) -> &mut Command {
+    command.creation_flags(CREATE_NEW_PROCESS_GROUP)
+}
+
+/// Takes the lock on a file, or returns `None` when another process holds it. The file is opened without sharing.
+pub fn lock_file(path: &Path) -> Option<File> {
+    File::options().create(true).write(true).truncate(false).share_mode(0).open(path).ok()
+}
 
 /// A Job Object that ends every process in it when this one exits, however it exits.
 pub struct Job(HANDLE);
@@ -54,7 +88,7 @@ impl Job {
     }
 
     /// Puts the current process in a new job. Processes started afterwards join it.
-    /// This is for a process that ends its own children when it ends: the background process of Zeezou.
+    /// This is for a process that ends its own children when it ends: the background process of ZeeZou.
     pub fn enclose_self() -> Result<Job> {
         let job = Job::new()?;
         if unsafe { AssignProcessToJobObject(job.0, GetCurrentProcess()) } == 0 {
@@ -149,7 +183,7 @@ pub fn free_port(start: u16, avoid: &[u16]) -> Option<u16> {
     (start..=u16::MAX).find(|port| !used.contains(port) && !avoid.contains(port))
 }
 
-/// Holds the right to be the one Zeezou of a folder. The handles live as long as the process.
+/// Holds the right to be the one ZeeZou of a folder. The handles live as long as the process.
 pub struct Guard {
     event: usize,
 }
@@ -157,7 +191,7 @@ pub struct Guard {
 pub enum Start {
     /// This process is the first. It keeps the guard.
     First(Guard),
-    /// Another Zeezou of this folder runs, and it was told to show its window.
+    /// Another ZeeZou of this folder runs, and it was told to show its window.
     Running,
 }
 
@@ -204,6 +238,19 @@ impl Guard {
                 wake();
             }
         });
+    }
+}
+
+/// Waits until the process ends, for at most `milliseconds`. A process that is not there counts as ended.
+pub fn wait_for_exit(pid: u32, milliseconds: u32) -> bool {
+    unsafe {
+        let process = OpenProcess(PROCESS_SYNCHRONIZE, 0, pid);
+        if process.is_null() {
+            return true;
+        }
+        let ended = WaitForSingleObject(process, milliseconds) == WAIT_OBJECT_0;
+        CloseHandle(process);
+        ended
     }
 }
 
@@ -375,7 +422,7 @@ mod tests {
         });
         assert!(matches!(single_instance(&key).unwrap(), Start::Running));
         rx.recv_timeout(std::time::Duration::from_secs(5)).expect("the first start was not woken");
-        // Another folder is another Zeezou.
+        // Another folder is another ZeeZou.
         let other = format!("ZeezouTest-{}-other", std::process::id());
         assert!(matches!(single_instance(&other).unwrap(), Start::First(_)));
     }

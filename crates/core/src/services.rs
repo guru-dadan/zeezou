@@ -1,16 +1,14 @@
 //! How to find, configure, and check PHP, Nginx, and MySQL.
 
 use std::fs;
-use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use anyhow::{Context, Result, bail};
-use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
 
 use crate::layout::{Layout, slashes};
 use crate::manifest::{series, version_key, version_matches};
-use crate::win;
+use crate::sys;
 
 #[derive(Clone)]
 pub struct App {
@@ -50,12 +48,12 @@ pub struct Ports {
     pub mysql: Vec<u16>,
 }
 
-fn program(name: &str) -> Result<&'static str> {
+fn program(name: &str) -> Result<String> {
     match name {
-        "mysql" => Ok("bin/mysqld.exe"),
-        "php" => Ok("php-cgi.exe"),
-        "nginx" => Ok("nginx.exe"),
-        "mailpit" => Ok("mailpit.exe"),
+        "mysql" => Ok(format!("bin/{}", sys::exe("mysqld"))),
+        "php" => Ok(sys::exe("php-cgi")),
+        "nginx" => Ok(sys::exe("nginx")),
+        "mailpit" => Ok(sys::exe("mailpit")),
         _ => bail!("unknown service '{name}'. Use mysql, php, nginx, or mailpit."),
     }
 }
@@ -68,7 +66,7 @@ pub fn installed(layout: &Layout, name: &str) -> Result<Vec<App>> {
         .flatten()
         .flatten()
         .map(|e| App { version: e.file_name().to_string_lossy().into_owned(), dir: e.path() })
-        .filter(|a| !a.version.ends_with(".partial") && a.dir.join(program).is_file())
+        .filter(|a| !a.version.ends_with(".partial") && a.dir.join(&program).is_file())
         .collect();
     found.sort_by_key(|a| version_key(&a.version));
     Ok(found)
@@ -117,7 +115,7 @@ fn site_folders(layout: &Layout, create_demo: bool) -> Result<(Vec<String>, Vec<
     if names.is_empty() && create_demo {
         let dir = layout.www().join("demo");
         fs::create_dir_all(&dir)?;
-        fs::write(dir.join("index.php"), "<?php\necho 'Zeezou is running PHP ', PHP_VERSION;\n")?;
+        fs::write(dir.join("index.php"), "<?php\necho 'ZeeZou is running PHP ', PHP_VERSION;\n")?;
         names.push("demo".into());
     }
     Ok((names, skipped))
@@ -147,7 +145,7 @@ pub fn create_site(layout: &Layout, text: &str) -> Result<String> {
         bail!("{name} already exists. Choose another name.");
     }
     fs::create_dir_all(&dir)?;
-    fs::write(dir.join("index.php"), "<?php\n\necho 'Hello from Zeezou';\n")?;
+    fs::write(dir.join("index.php"), "<?php\n\necho 'Hello from ZeeZou';\n")?;
     Ok(name)
 }
 
@@ -315,17 +313,17 @@ pub fn check_runtime(plan: &Plan) -> Result<()> {
 
 /// Fails when another program listens on the port.
 pub fn check_port(label: &str, port: u16) -> Result<()> {
-    match win::listeners().iter().find(|(p, _)| *p == port) {
+    match sys::listeners().iter().find(|(p, _)| *p == port) {
         Some((_, pid)) => bail!(
             "port {port} ({label}) is used by {} (pid {pid}). Stop that program, or set another port.",
-            win::process_name(*pid)
+            sys::process_name(*pid)
         ),
         None => Ok(()),
     }
 }
 
 pub fn check_ports(plan: &Plan, ports: &Ports) -> Result<()> {
-    let listening = win::listeners();
+    let listening = sys::listeners();
     let mut needed = vec![("Nginx".to_string(), ports.http)];
     needed.extend(plan.mysql.iter().zip(&ports.mysql).map(|(app, port)| (format!("MySQL {}", app.version), *port)));
     if plan.mailpit.is_some() {
@@ -337,7 +335,7 @@ pub fn check_ports(plan: &Plan, ports: &Ports) -> Result<()> {
         .into_iter()
         .filter_map(|(name, port)| {
             let (_, pid) = listening.iter().find(|(p, _)| *p == port)?;
-            Some(format!("port {port} ({name}) is used by {} (pid {pid})", win::process_name(*pid)))
+            Some(format!("port {port} ({name}) is used by {} (pid {pid})", sys::process_name(*pid)))
         })
         .collect();
     if !busy.is_empty() {
@@ -429,16 +427,13 @@ http {{
 /// A program of a service, without a console window or inherited output.
 pub fn command(program: &Path, layout: &Layout) -> Command {
     let mut c = Command::new(program);
-    c.current_dir(&layout.root)
-        .creation_flags(CREATE_NO_WINDOW)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
+    c.current_dir(&layout.root).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    sys::hide_window(&mut c);
     c
 }
 
 pub fn nginx_command(layout: &Layout, plan: &Plan) -> Command {
-    let mut c = command(&plan.nginx.dir.join("nginx.exe"), layout);
+    let mut c = command(&plan.nginx.dir.join(sys::exe("nginx")), layout);
     c.arg("-p").arg(&layout.root).args(["-e", "logs/nginx-error.log", "-c", "config/nginx.conf"]);
     c
 }

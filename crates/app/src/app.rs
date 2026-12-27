@@ -10,7 +10,7 @@ use zeezou_core::layout::{Layout, Settings};
 use zeezou_core::manifest::Manifest;
 use zeezou_core::selfupdate::Latest;
 use zeezou_core::services;
-use zeezou_core::win;
+use zeezou_core::sys;
 
 use crate::data::{self, CheckResult, Done, Job, Overview, PackageRow};
 use crate::i18n::{self, t, tf};
@@ -58,7 +58,7 @@ pub struct ZeezouApp {
     pub hidden: bool,
     /// Set when the app is really to end, so that a request to close the window is not turned into hiding it.
     pub quitting: bool,
-    /// A newer version of Zeezou that GitHub told about.
+    /// A newer version of ZeeZou that GitHub told about.
     pub update: Option<Latest>,
     /// The person closed the note about it, until the app opens again.
     pub update_hidden: bool,
@@ -76,12 +76,12 @@ pub struct ZeezouApp {
 }
 
 impl ZeezouApp {
-    pub fn new(cc: &eframe::CreationContext<'_>, layout: Layout, guard: &win::Guard) -> Self {
+    pub fn new(cc: &eframe::CreationContext<'_>, layout: Layout, guard: &sys::Guard) -> Self {
         let (done_tx, done_rx) = channel();
         let (check_tx, check_rx) = channel();
         let settings = layout.settings().unwrap_or_default();
         theme::apply(&cc.egui_ctx, &settings.app.theme);
-        i18n::set(i18n::resolve(&settings.app.language, &win::system_language()));
+        i18n::set(i18n::resolve(&settings.app.language, &sys::system_language()));
         let tray = Tray::new(&cc.egui_ctx, guard);
         let tree_open = ["", "apps", "apps/php", "www"].iter().map(|p| layout.root.join(p)).collect();
         let mut app = ZeezouApp {
@@ -236,7 +236,7 @@ impl ZeezouApp {
 
     pub fn set_language(&mut self, setting: &str) {
         self.settings.app.language = setting.to_string();
-        i18n::set(i18n::resolve(setting, &win::system_language()));
+        i18n::set(i18n::resolve(setting, &sys::system_language()));
         if let Err(e) = self.layout.save_settings(&self.settings) {
             self.say(false, format!("{e:#}"));
         }
@@ -291,7 +291,7 @@ impl ZeezouApp {
         self.work(ctx, &t("Stopping the services..."), Job::Stop);
     }
 
-    /// Starts or stops one service. If Zeezou is not running, it starts with that service only.
+    /// Starts or stops one service. If ZeeZou is not running, it starts with that service only.
     pub fn service(&mut self, ctx: &egui::Context, id: &str, start: bool) {
         let label = if start { t("Starting a service...") } else { t("Stopping a service...") };
         self.work(ctx, &label, Job::Service { id: id.to_string(), start });
@@ -301,22 +301,33 @@ impl ZeezouApp {
         self.work(ctx, &t("Backing up the databases..."), Job::Backup);
     }
 
+    /// Downloads the newer version that GitHub told about, puts it in place, and starts the app again.
+    pub fn update_now(&mut self, ctx: &egui::Context) {
+        if let Some(latest) = self.update.clone() {
+            self.work(ctx, &t("Updating ZeeZou..."), Job::SelfUpdate(latest));
+        }
+    }
+
     pub fn install(&mut self, ctx: &egui::Context, manifest: Manifest) {
         self.work(ctx, &t("Installing..."), Job::Install(Box::new(manifest)));
     }
 
-    fn poll(&mut self) {
+    fn poll(&mut self, ctx: &egui::Context) {
         while let Ok(done) = self.done_rx.try_recv() {
             self.busy = None;
             self.say(done.ok, done.text);
             self.refresh();
+            if done.restart {
+                // A new version takes over: it waits for this process to end.
+                self.quit(ctx);
+            }
         }
     }
 
     /// The path in the header: each part is a button that goes there.
     fn crumbs(&self) -> Vec<(String, View)> {
         let root = &self.layout.root;
-        let home = root.file_name().map_or_else(|| "Zeezou".to_string(), |n| n.to_string_lossy().into_owned());
+        let home = root.file_name().map_or_else(|| "ZeeZou".to_string(), |n| n.to_string_lossy().into_owned());
         let one = |text: &str, view: View| vec![(text.to_string(), view)];
         match &self.view {
             View::Home => one(&home, View::Home),
@@ -347,7 +358,7 @@ impl ZeezouApp {
             .show_separator_line(false)
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("Zeezou").size(23.0).color(theme::ON_HEADER));
+                    ui.label(RichText::new("ZeeZou").size(23.0).color(theme::ON_HEADER));
                     ui.add_space(8.0);
                     Frame::new().fill(p.header_soft).corner_radius(8).inner_margin(Margin::symmetric(8, 0)).show(
                         ui,
@@ -444,7 +455,7 @@ impl ZeezouApp {
 
 impl eframe::App for ZeezouApp {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
-        self.poll();
+        self.poll(ui.ctx());
         self.poll_check();
         self.poll_tray(ui.ctx());
         // With the setting on, the app asks once, when it opens, whether a newer version exists.

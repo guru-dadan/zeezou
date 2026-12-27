@@ -1,4 +1,4 @@
-//! The tree of the Zeezou folder in the sidebar, and the pages for a folder and a file.
+//! The tree of the ZeeZou folder in the sidebar, and the pages for a folder and a file.
 
 use std::fs;
 use std::path::{Path, PathBuf};

@@ -1,8 +1,8 @@
 //! Debug builds only. A script can open a page, run an action, and save a screenshot, without a mouse.
 //!
 //! `ZEZ_APP_VIEW`   home, services, sites, site:<name>, packages, mail, backups, settings, php,
-//!                  folder:<path in the Zeezou folder>, file:<path in the Zeezou folder>
-//! `ZEZ_APP_ACTION` one action, or several joined by +, such as start+backup. An action is: start, stop, backup, language:<en or id>, signin:<on or off>, service:start:<id>, service:stop:<id>,
+//!                  folder:<path in the ZeeZou folder>, file:<path in the ZeeZou folder>
+//! `ZEZ_APP_ACTION` one action, or several joined by +, such as start+backup. An action is: start, stop, backup, language:<en or id>, checkupdates, selfupdate, signin:<on or off>, service:start:<id>, service:stop:<id>,
 //!                  install:<name>:<version>, site:<typed text>, or choose:<package>:<value>:<site>
 //! `ZEZ_APP_SHOT`   the .bmp file to write. The app closes after it saves the picture.
 //! `ZEZ_APP_SIZE`   the size of the window in points, such as 760x560 (read in main.rs).
@@ -62,7 +62,7 @@ pub fn step(app: &mut ZeezouApp, ui: &mut egui::Ui) {
     let ctx = ui.ctx().clone();
     app.dev.frames += 1;
     ctx.request_repaint();
-    if app.dev.frames >= 3 && app.busy.is_none() && app.dev.next < app.dev.actions.len() {
+    if app.dev.frames >= 3 && app.busy.is_none() && !app.checking && app.dev.next < app.dev.actions.len() {
         let action = app.dev.actions[app.dev.next].clone();
         app.dev.next += 1;
         run_action(app, &ctx, &action);
@@ -121,6 +121,7 @@ fn run_action(app: &mut ZeezouApp, ctx: &egui::Context, action: &str) {
             }
         }
         "checkupdates" => app.check_updates(ctx, true),
+        "selfupdate" => app.update_now(ctx),
         "stop" => app.stop(ctx),
         "install" => {
             let (name, version) = rest.split_once(':').unwrap_or((rest, ""));

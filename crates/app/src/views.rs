@@ -10,22 +10,32 @@ use crate::i18n::{t, tf};
 use crate::theme::{self, Palette};
 use crate::tree;
 
-/// A note at the top of every page when a newer version of Zeezou was released.
+/// A note at the top of every page when a newer version of ZeeZou was released.
 pub fn update_note(app: &mut ZeezouApp, ui: &mut Ui, p: &Palette) {
     let Some(latest) = app.update.clone() else { return };
     if app.update_hidden {
         return;
     }
-    let (mut open, mut close) = (false, false);
+    let (mut update, mut open, mut close) = (false, false, false);
+    let idle = app.busy.is_none();
     Frame::new().fill(p.note).corner_radius(8).inner_margin(12).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new(tf("Version {} is available.", &[&latest.version])).color(p.note_text));
+            update = ui.add_enabled(idle, primary(&t("Update and restart"))).clicked();
             open = ui.add(plain(&t("Open the download page"))).clicked();
             close = ui.add(Button::new(RichText::new(t("Close")).color(p.note_text)).frame(false)).clicked();
         });
+        ui.label(
+            RichText::new(t("The services are stopped, and ZeeZou starts again by itself."))
+                .size(13.0)
+                .color(p.note_text),
+        );
     });
     ui.add_space(8.0);
+    if update {
+        app.update_now(ui.ctx());
+    }
     if open {
         open_link(ui, &latest.url);
     }
@@ -85,7 +95,15 @@ fn open_link(ui: &Ui, url: &str) {
 }
 
 fn open_folder(path: &std::path::Path) {
-    let _ = std::process::Command::new("explorer.exe").arg(path).spawn();
+    // The file manager of the system.
+    let opener = if cfg!(windows) {
+        "explorer.exe"
+    } else if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
+    let _ = std::process::Command::new(opener).arg(path).spawn();
 }
 
 /// A box that says something that needs attention.
@@ -333,7 +351,7 @@ fn packages_page(app: &mut ZeezouApp, ui: &mut Ui, p: &Palette) {
         note(
             ui,
             p,
-            &t("No package list was found. The packages folder should hold the .toml files that come with Zeezou."),
+            &t("No package list was found. The packages folder should hold the .toml files that come with ZeeZou."),
         );
     }
     if let Some(manifest) = install {
@@ -462,15 +480,15 @@ fn settings_page(app: &mut ZeezouApp, ui: &mut Ui, p: &Palette) {
             }
         }
         let mut sign_in = app.sign_in;
-        if ui.checkbox(&mut sign_in, t("Open Zeezou when the computer starts")).changed() {
+        if ui.checkbox(&mut sign_in, t("Open ZeeZou when the computer starts")).changed() {
             app.set_sign_in(sign_in);
         }
         let mut to_tray = app.settings.app.close_to_tray;
-        if ui.checkbox(&mut to_tray, t("Keep Zeezou in the tray when the window is closed")).changed() {
+        if ui.checkbox(&mut to_tray, t("Keep ZeeZou in the tray when the window is closed")).changed() {
             app.set_close_to_tray(to_tray);
         }
         let mut auto_start = app.settings.app.auto_start;
-        if ui.checkbox(&mut auto_start, t("Start services when Zeezou opens")).changed() {
+        if ui.checkbox(&mut auto_start, t("Start services when ZeeZou opens")).changed() {
             app.set_auto_start(auto_start);
         }
 

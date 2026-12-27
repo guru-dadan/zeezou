@@ -9,7 +9,7 @@ use eframe::egui;
 use zeezou_core::layout::Layout;
 use zeezou_core::manifest::{self, Manifest, series, version_key};
 use zeezou_core::selfupdate::{self, Latest};
-use zeezou_core::{daemon, db, install, services, update, win};
+use zeezou_core::{daemon, db, install, services, sys, update};
 
 use crate::i18n::{t, tf};
 
@@ -87,7 +87,7 @@ pub fn overview(layout: &Layout) -> Overview {
     if o.running {
         match daemon::read_state(layout) {
             Some(state) if state.phase == daemon::Phase::Running => {
-                let listening = win::listeners();
+                let listening = sys::listeners();
                 o.services = state
                     .services
                     .iter()
@@ -256,13 +256,13 @@ fn sign_in_command() -> Option<String> {
 
 /// Windows opens this app when the user signs in.
 pub fn sign_in_enabled() -> bool {
-    sign_in_command().is_some_and(|command| win::registry_get(win::RUN_KEY, SIGN_IN_NAME).as_deref() == Some(&command))
+    sign_in_command().is_some_and(|command| sys::registry_get(sys::RUN_KEY, SIGN_IN_NAME).as_deref() == Some(&command))
 }
 
 pub fn set_sign_in(on: bool) -> Result<()> {
     let command = sign_in_command();
     let value = if on { Some(command.ok_or_else(|| anyhow::anyhow!("cannot find this program"))?) } else { None };
-    win::registry_set(win::RUN_KEY, SIGN_IN_NAME, value.as_deref())
+    sys::registry_set(sys::RUN_KEY, SIGN_IN_NAME, value.as_deref())
 }
 
 pub enum Job {
@@ -271,6 +271,8 @@ pub enum Job {
     Install(Box<Manifest>),
     /// Save every database of every MySQL series as a SQL file.
     Backup,
+    /// Download a newer version of ZeeZou, check it, put it in place, and ask the app to start again.
+    SelfUpdate(Latest),
     /// Start or stop one service, by its id.
     Service {
         id: String,
@@ -281,17 +283,28 @@ pub enum Job {
 pub struct Done {
     pub ok: bool,
     pub text: String,
+    /// The app must end now, because a new version takes over.
+    pub restart: bool,
+}
+
+/// The version that runs. Debug builds can say another one with ZEZ_APP_VERSION, to try an update.
+pub fn current_version() -> String {
+    #[cfg(debug_assertions)]
+    if let Ok(version) = std::env::var("ZEZ_APP_VERSION") {
+        return version;
+    }
+    env!("CARGO_PKG_VERSION").to_string()
 }
 
 fn zez_exe() -> Result<PathBuf> {
-    let exe = std::env::current_exe()?.with_file_name("zez.exe");
+    let exe = std::env::current_exe()?.with_file_name(sys::exe("zez"));
     if !exe.is_file() {
         bail!("zez.exe was not found next to the app: {}", exe.display());
     }
     Ok(exe)
 }
 
-/// What a check for a newer version of Zeezou found.
+/// What a check for a newer version of ZeeZou found.
 pub struct CheckResult {
     /// The person asked for it, so every answer is shown, also "nothing new" and a failure.
     pub manual: bool,
@@ -302,7 +315,7 @@ pub struct CheckResult {
 pub fn spawn_check(ctx: &egui::Context, manual: bool, tx: &Sender<CheckResult>) {
     let (ctx, tx) = (ctx.clone(), tx.clone());
     thread::spawn(move || {
-        let outcome = selfupdate::check(env!("CARGO_PKG_VERSION")).map_err(|e| format!("{e:#}"));
+        let outcome = selfupdate::check(&current_version()).map_err(|e| format!("{e:#}"));
         let _ = tx.send(CheckResult { manual, outcome });
         ctx.request_repaint();
     });
@@ -312,7 +325,15 @@ pub fn spawn_check(ctx: &egui::Context, manual: bool, tx: &Sender<CheckResult>) 
 pub fn spawn(ctx: &egui::Context, layout: &Layout, job: Job, tx: &Sender<Done>) {
     let (ctx, layout, tx) = (ctx.clone(), layout.clone(), tx.clone());
     thread::spawn(move || {
+        let mut restart = false;
         let outcome: Result<String> = match job {
+            Job::SelfUpdate(latest) => std::env::current_exe().map_err(Into::into).and_then(|exe| {
+                // The path is taken now, before the file is renamed.
+                selfupdate::apply(&layout, &exe, &latest, &current_version())?;
+                selfupdate::restart(&exe)?;
+                restart = true;
+                Ok(tf("ZeeZou {} is installed.", &[&latest.version]))
+            }),
             Job::Start => zez_exe().and_then(|exe| daemon::start(&layout, &exe)).map(|state| {
                 let mut text = t("The services are running.");
                 for note in &state.notes {
@@ -322,7 +343,7 @@ pub fn spawn(ctx: &egui::Context, layout: &Layout, job: Job, tx: &Sender<Done>) 
                 text
             }),
             Job::Stop => daemon::stop(&layout).map(|was_running| {
-                if was_running { t("The services are stopped.") } else { t("Zeezou was not running.") }
+                if was_running { t("The services are stopped.") } else { t("ZeeZou was not running.") }
             }),
             Job::Backup => backup_all(&layout),
             Job::Service { id, start } => zez_exe().and_then(|exe| {
@@ -347,8 +368,8 @@ pub fn spawn(ctx: &egui::Context, layout: &Layout, job: Job, tx: &Sender<Done>) 
             }
         };
         let done = match outcome {
-            Ok(text) => Done { ok: true, text },
-            Err(e) => Done { ok: false, text: for_the_app(&format!("{e:#}")) },
+            Ok(text) => Done { ok: true, text, restart },
+            Err(e) => Done { ok: false, text: for_the_app(&format!("{e:#}")), restart: false },
         };
         let _ = tx.send(done);
         ctx.request_repaint();

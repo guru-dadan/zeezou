@@ -8,7 +8,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use eframe::egui;
 use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
-use zeezou_core::win;
+use zeezou_core::sys;
 
 use crate::i18n::{t, tf};
 use crate::icon::{self, Dot};
@@ -69,7 +69,7 @@ fn icon_of(dot: Dot) -> Option<Icon> {
 impl Tray {
     /// Makes the icon. It also listens for a second start of the app, which asks this one to show itself.
     /// Without an icon (the shell may refuse it) the app works as before, and `active` says so.
-    pub fn new(ctx: &egui::Context, guard: &win::Guard) -> Tray {
+    pub fn new(ctx: &egui::Context, guard: &sys::Guard) -> Tray {
         let (tx, rx) = channel();
         {
             let (tx, ctx) = (tx.clone(), ctx.clone());
@@ -89,12 +89,12 @@ impl Tray {
 
     fn build(ctx: &egui::Context, tx: &Sender<Command>) -> Option<Items> {
         let (open, start, stop, quit) = (
-            MenuItem::with_id("open", t("Open Zeezou"), true, None),
+            MenuItem::with_id("open", t("Open ZeeZou"), true, None),
             MenuItem::with_id("start", t("Start all"), true, None),
             MenuItem::with_id("stop", t("Stop all"), true, None),
             MenuItem::with_id("quit", t("Quit"), true, None),
         );
-        let status = MenuItem::with_id("status", "Zeezou", false, None);
+        let status = MenuItem::with_id("status", "ZeeZou", false, None);
         let menu = Menu::new();
         menu.append_items(&[
             &status,
@@ -132,7 +132,7 @@ impl Tray {
         }
         let icon = TrayIconBuilder::new()
             .with_icon(icon_of(Dot::None)?)
-            .with_tooltip("Zeezou")
+            .with_tooltip("ZeeZou")
             .with_menu(Box::new(menu))
             .with_menu_on_left_click(false)
             .build()
@@ -182,11 +182,11 @@ impl Tray {
             tf("{} of {} services running", &[&running.to_string(), &total.to_string()])
         };
         items.status.set_text(&line);
-        items.open.set_text(t("Open Zeezou"));
+        items.open.set_text(t("Open ZeeZou"));
         items.start.set_text(t("Start all"));
         items.stop.set_text(t("Stop all"));
         items.quit.set_text(t("Quit"));
-        let _ = items.icon.set_tooltip(Some(format!("Zeezou: {line}")));
+        let _ = items.icon.set_tooltip(Some(format!("ZeeZou: {line}")));
         if items.shown.as_ref().is_none_or(|before| before.dot != dot) {
             let _ = items.icon.set_icon(icon_of(dot));
         }

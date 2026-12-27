@@ -1,6 +1,6 @@
-# MySQL in Zeezou
+# MySQL in ZeeZou
 
-Zeezou can run several MySQL series at once, such as 8.4 and 9.7, and each site can use its own.
+ZeeZou can run several MySQL series at once, such as 8.4 and 9.7, and each site can use its own.
 
 ## Series, folders, and files
 
@@ -41,7 +41,7 @@ $db = new mysqli(
 
 MySQL changes its files when a different version opens them, and an older version may refuse to open them again. So when the version that starts is not the one that opened a data folder last, `zez start` first copies that folder to `data/backups/mysql-<series>-before-<version>-<date and time in UTC>/`. It does this once per change, it prints where the copy is, and it starts nothing if the copy fails. A copy is made under another name and renamed when it is complete, so a half-made copy is never taken for a good one.
 
-Zeezou remembers the last version in `data/zez/mysql-<series>.version`. If that file is missing, for example in a folder from before this feature, the first start makes one copy. Zeezou never deletes backups. Delete old ones yourself when you do not need them.
+ZeeZou remembers the last version in `data/zez/mysql-<series>.version`. If that file is missing, for example in a folder from before this feature, the first start makes one copy. ZeeZou never deletes backups. Delete old ones yourself when you do not need them.
 
 ## Updating
 
@@ -63,5 +63,5 @@ zez use mysql@9.7 --site shop
 
 - Only databases are moved, with their tables, rows, functions, triggers, and events. Users and passwords are not, so the new series keeps its own root password.
 - An import never replaces a table that already exists. It stops at the first error, so import into an empty MySQL, or drop the table first.
-- When Zeezou runs that series, the command uses it. Otherwise it starts a MySQL for the length of the command, on a free port, and shuts it down at the end. A series that has no data yet is created by an import.
+- When ZeeZou runs that series, the command uses it. Otherwise it starts a MySQL for the length of the command, on a free port, and shuts it down at the end. A series that has no data yet is created by an import.
 - Without a file name, an export is written to `data/exports/`. It refuses to overwrite a file.

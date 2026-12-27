@@ -1,9 +1,9 @@
-; Inno Setup script for the Zeezou installer.
+; Inno Setup script for the ZeeZou installer.
 ;
 ; The release workflow compiles it with:
 ;   ISCC /DAppVersion=0.0.1 /DSourceDir=<folder with zez.exe, zeezou.exe, packages, README.md, LICENSE> /DOutputDir=<folder> installer\zeezou.iss
 ;
-; The installer is for one user and asks for no admin rights. Zeezou keeps its sites, databases,
+; The installer is for one user and asks for no admin rights. ZeeZou keeps its sites, databases,
 ; and downloaded programs next to zez.exe, so it must live in a folder the user can write to.
 ; Uninstalling removes only the files that the installer put there, never the user's data.
 
@@ -20,16 +20,16 @@
 [Setup]
 ; Never change this id. Windows uses it to know that a new setup is an update of the old one.
 AppId={{6791F83E-A93F-42D6-92C4-B2DED926D20B}
-AppName=Zeezou
+AppName=ZeeZou
 AppVersion={#AppVersion}
-AppVerName=Zeezou {#AppVersion}
-AppPublisher=Zeezou
+AppVerName=ZeeZou {#AppVersion}
+AppPublisher=ZeeZou
 AppPublisherURL=https://github.com/guru-dadan/zeezou
 AppSupportURL=https://github.com/guru-dadan/zeezou/issues
 AppUpdatesURL=https://github.com/guru-dadan/zeezou/releases
 ; With "lowest" the {autopf} folder is %LOCALAPPDATA%\Programs, which the user can write to.
-DefaultDirName={autopf}\Zeezou
-DefaultGroupName=Zeezou
+DefaultDirName={autopf}\zeezou
+DefaultGroupName=ZeeZou
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
@@ -59,11 +59,13 @@ Source: "{#SourceDir}\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-Name: "{group}\Zeezou"; Filename: "{app}\zeezou.exe"
-Name: "{group}\Zeezou folder"; Filename: "{app}"
+Name: "{group}\ZeeZou"; Filename: "{app}\zeezou.exe"
+Name: "{group}\ZeeZou folder"; Filename: "{app}"
 
 [Run]
-Filename: "{app}\zeezou.exe"; Description: "Open Zeezou"; Flags: nowait postinstall skipifsilent
+; For a silent update by hand: with /RELAUNCH=1 the app is opened again afterwards. The app itself updates with update.zip and does not use this.
+Filename: "{app}\zeezou.exe"; Flags: nowait; Check: RelaunchRequested
+Filename: "{app}\zeezou.exe"; Description: "Open ZeeZou"; Flags: nowait postinstall skipifsilent
 
 [UninstallRun]
 Filename: "{app}\zez.exe"; Parameters: "stop"; Flags: runhidden skipifdoesntexist; RunOnceId: "StopZeezou"
@@ -181,8 +183,14 @@ begin
   end;
 end;
 
+// True with /RELAUNCH=1 on the command line.
+function RelaunchRequested: Boolean;
+begin
+  Result := ExpandConstant('{param:RELAUNCH|0}') = '1';
+end;
+
 // Ends the app of this folder, so that its file can be replaced or removed. It keeps nothing to save.
-// Only the program in this folder is ended. Zeezou in another folder is left alone.
+// Only the program in this folder is ended. ZeeZou in another folder is left alone.
 procedure CloseApp;
 var
   Exe, Command: string;

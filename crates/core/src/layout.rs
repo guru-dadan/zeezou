@@ -45,7 +45,7 @@ pub struct Settings {
     pub app: AppSettings,
 }
 
-#[derive(Serialize, Deserialize, Default, PartialEq)]
+#[derive(Serialize, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct AppSettings {
     /// `system`, `light`, or `dark`. Empty means light, as in the design.
@@ -54,10 +54,22 @@ pub struct AppSettings {
     pub auto_start: bool,
     /// `en`, `id`, or empty for the language of Windows.
     pub language: String,
-    /// Ask GitHub for a newer version of Zeezou each time the app opens.
+    /// Ask GitHub for a newer version of ZeeZou each time the app opens. On unless the person turns it off.
     pub check_updates: bool,
-    /// Closing the window hides it in the tray, and Zeezou keeps running there.
+    /// Closing the window hides it in the tray, and ZeeZou keeps running there.
     pub close_to_tray: bool,
+}
+
+impl Default for AppSettings {
+    fn default() -> Self {
+        AppSettings {
+            theme: String::new(),
+            auto_start: false,
+            language: String::new(),
+            check_updates: true,
+            close_to_tray: false,
+        }
+    }
 }
 
 impl AppSettings {
@@ -85,7 +97,7 @@ impl Layout {
         let root = std::path::absolute(root)?;
         // These characters would change the meaning of the generated Nginx config.
         if root.to_string_lossy().contains(['$', '"', ';', '{', '}']) {
-            bail!("The folder path {} contains a character that Nginx cannot handle. Move Zeezou.", root.display());
+            bail!("The folder path {} contains a character that Nginx cannot handle. Move ZeeZou.", root.display());
         }
         Ok(Layout { root })
     }

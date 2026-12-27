@@ -51,7 +51,7 @@ fn prepare(layout: &Layout, app: &App) -> Result<()> {
     if fresh.exists() {
         fs::remove_dir_all(&fresh)?;
     }
-    let status = services::command(&app.dir.join("bin/mysqld.exe"), layout)
+    let status = services::command(&app.dir.join(format!("bin/{}", crate::sys::exe("mysqld"))), layout)
         .arg(format!("--defaults-file={}", slashes(&layout.mysql_config(&series))))
         .arg("--initialize-insecure")
         .arg(format!("--datadir={}", slashes(&fresh)))
@@ -172,7 +172,7 @@ pub fn start(layout: &Layout, app: &App, port: u16) -> Result<Started> {
 
     let first_run = needs_password(layout, &series).exists();
     let client = layout.mysql_client(&series);
-    let mut command = services::command(&app.dir.join("bin/mysqld.exe"), layout);
+    let mut command = services::command(&app.dir.join(format!("bin/{}", crate::sys::exe("mysqld"))), layout);
     command.arg(format!("--defaults-file={}", slashes(&layout.mysql_config(&series))));
     if first_run {
         let password = random_password()?;
@@ -201,11 +201,11 @@ pub fn wait_ready(layout: &Layout, app: &App, child: &mut Child, first_run: bool
     let deadline = Instant::now() + Duration::from_secs(90);
     loop {
         let mut probe = if first_run {
-            let mut c = services::command(&app.dir.join("bin/mysql.exe"), layout);
+            let mut c = services::command(&app.dir.join(format!("bin/{}", crate::sys::exe("mysql"))), layout);
             c.arg(&defaults).args(["-e", "SELECT 1"]);
             c
         } else {
-            let mut c = services::command(&app.dir.join("bin/mysqladmin.exe"), layout);
+            let mut c = services::command(&app.dir.join(format!("bin/{}", crate::sys::exe("mysqladmin"))), layout);
             c.arg(&defaults).arg("ping");
             c
         };
@@ -237,7 +237,7 @@ pub fn finish(layout: &Layout, app: &App) -> Result<()> {
 }
 
 pub fn shutdown_command(layout: &Layout, app: &App) -> Command {
-    let mut c = services::command(&app.dir.join("bin/mysqladmin.exe"), layout);
+    let mut c = services::command(&app.dir.join(format!("bin/{}", crate::sys::exe("mysqladmin"))), layout);
     c.arg(format!("--defaults-file={}", slashes(&layout.mysql_client(&series(&app.version))))).arg("shutdown");
     c
 }

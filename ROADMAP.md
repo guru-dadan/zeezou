@@ -1,6 +1,6 @@
-# Zeezou roadmap
+# ZeeZou roadmap
 
-Zeezou is a free, portable local server manager for Windows, Linux, and macOS. This page lists what will be built and in what order: Windows first, then Linux, then macOS. Versions ship when they are ready, not on fixed dates. The first build is 0.0.1, and builds before the v0.1 milestone are numbered 0.0.x.
+ZeeZou is a free, portable local server manager for Windows, Linux, and macOS. This page lists what will be built and in what order: Windows first, then Linux, then macOS. Versions ship when they are ready, not on fixed dates. The first build is 0.0.1, and builds before the v0.1 milestone are numbered 0.0.x.
 
 ## Principles
 
@@ -82,7 +82,7 @@ Sites:
 - [x] Start and Stop for one service
 - [x] Install and update packages from the app
 - [x] Sites: create one, and choose its PHP and MySQL
-- [x] Log viewer, and a view of the files in the Zeezou folder
+- [x] Log viewer, and a view of the files in the ZeeZou folder
 - [x] "Back up now" for MySQL
 - [x] Tray icon, with a menu and a dot for the state of the services, and an option to keep the app in the tray
 - [x] Start the services when the app opens
@@ -95,6 +95,7 @@ Sites:
 
 ## v0.4: Linux
 
+- [ ] Build on Windows, Linux, and macOS in GitHub Actions (`build.yml`): the code is checked for Linux and Apple silicon on this PC and the workflow is written, but it has not run on GitHub yet, and nothing has run on Linux or macOS
 - [ ] Choose the source of PHP and Nginx binaries
 - [ ] PHP-FPM in place of `php-cgi`
 - [ ] CLI and desktop app on at least two Linux distributions
@@ -125,7 +126,7 @@ Sites:
 
 - [ ] Manifest format and folder layout frozen, with migrations for any later change
 - [ ] Automated tests on all three systems
-- [ ] In-app updates (the update zip of each release is the first step)
+- [ ] In-app updates: built, and tried against a copy of GitHub on this computer (the unzip way, with the app coming back), but not yet against a real release
 - [ ] Complete documentation and contributor guide
 
 **Done when:** a v0.6 folder upgrades to v1.0 on all three systems without losing sites or data.
@@ -146,7 +147,7 @@ Built according to demand:
 
 ### Server mode (under consideration)
 
-Zeezou is a development tool. A separate, opt-in server mode would need all of the following before it could be recommended for public sites:
+ZeeZou is a development tool. A separate, opt-in server mode would need all of the following before it could be recommended for public sites:
 
 - [ ] Services that start at boot and restart after a crash
 - [ ] Each service running as its own limited user

@@ -4,9 +4,7 @@
 //! shut down. A file in `commands/` asks it to start or stop one service, and its answer comes back as a
 //! file next to it. No network port is opened for control.
 
-use std::fs::{self, File, OpenOptions};
-use std::os::windows::fs::OpenOptionsExt;
-use std::os::windows::process::CommandExt;
+use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
 use std::thread::sleep;
@@ -14,13 +12,12 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
-use windows_sys::Win32::System::Threading::{CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW};
 
 use crate::layout::Layout;
 use crate::manifest::series;
 use crate::mysql;
 use crate::services::{self, Plan, Ports};
-use crate::win::{self, Job};
+use crate::sys::{self, Job};
 
 #[derive(Serialize, Deserialize, Default)]
 pub struct State {
@@ -37,7 +34,7 @@ pub struct State {
     /// Things that were done for the user, such as a backup.
     #[serde(default)]
     pub notes: Vec<String>,
-    /// Every service that Zeezou could run, started or not.
+    /// Every service that ZeeZou could run, started or not.
     #[serde(default)]
     pub services: Vec<ServiceState>,
 }
@@ -83,15 +80,9 @@ pub struct ServiceState {
     pub status: ServiceStatus,
 }
 
-/// Only one holder at a time: the file is opened without sharing.
+/// Only one holder at a time.
 fn try_lock(layout: &Layout) -> Option<File> {
-    OpenOptions::new()
-        .create(true)
-        .write(true)
-        .truncate(false)
-        .share_mode(0)
-        .open(layout.run().join("daemon.lock"))
-        .ok()
+    sys::lock_file(&layout.run().join("daemon.lock"))
 }
 
 pub fn is_running(layout: &Layout) -> bool {
@@ -132,21 +123,16 @@ fn commands_dir(layout: &Layout) -> PathBuf {
 fn launch_daemon(layout: &Layout, daemon_exe: &Path, idle: bool) -> Result<Child> {
     let _ = fs::remove_file(layout.run().join("state.toml"));
     let _ = fs::remove_file(layout.run().join("stop"));
-    win::keep_std_handles_private();
+    sys::keep_std_handles_private();
     let log = File::create(layout.logs().join("zez.log"))?;
     let mut command = std::process::Command::new(daemon_exe);
     command.arg("daemon");
     if idle {
         command.arg("--idle");
     }
-    command
-        .env("ZEZ_HOME", &layout.root)
-        .creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(log)
-        .spawn()
-        .context("cannot start the background process")
+    command.env("ZEZ_HOME", &layout.root).stdin(Stdio::null()).stdout(Stdio::null()).stderr(log);
+    sys::background(&mut command);
+    command.spawn().context("cannot start the background process")
 }
 
 fn wait_until_ready(layout: &Layout, daemon: &mut Child) -> Result<State> {
@@ -174,10 +160,10 @@ fn wait_until_ready(layout: &Layout, daemon: &mut Child) -> Result<State> {
 fn running_state(layout: &Layout) -> Result<State> {
     read_state(layout)
         .filter(|state| state.phase == Phase::Running)
-        .context("Zeezou is still starting. Try again in a moment.")
+        .context("ZeeZou is still starting. Try again in a moment.")
 }
 
-/// Starts every service. When Zeezou already runs, it starts the ones that were stopped.
+/// Starts every service. When ZeeZou already runs, it starts the ones that were stopped.
 /// `daemon_exe` is a program that has the hidden `daemon` command: `zez.exe`.
 pub fn start(layout: &Layout, daemon_exe: &Path) -> Result<State> {
     layout.create_dirs()?;
@@ -205,7 +191,7 @@ pub fn stop(layout: &Layout) -> Result<bool> {
     let deadline = Instant::now() + Duration::from_secs(90);
     while is_running(layout) {
         if Instant::now() > deadline {
-            bail!("Zeezou did not stop in time. See {}", layout.logs().join("zez.log").display());
+            bail!("ZeeZou did not stop in time. See {}", layout.logs().join("zez.log").display());
         }
         sleep(Duration::from_millis(200));
     }
@@ -235,7 +221,7 @@ pub fn matching_ids(state: &State, wanted: &[String]) -> Result<Vec<String>> {
     Ok(found)
 }
 
-/// Starts the named services. If Zeezou is not running, it first starts without any service.
+/// Starts the named services. If ZeeZou is not running, it first starts without any service.
 /// Returns the ids that were started. A service that already runs is left alone.
 pub fn start_services(layout: &Layout, daemon_exe: &Path, wanted: &[String]) -> Result<Vec<String>> {
     layout.create_dirs()?;
@@ -289,7 +275,7 @@ fn send(layout: &Layout, action: &str, service: &str) -> Result<()> {
     loop {
         if let Ok(text) = fs::read_to_string(&done) {
             let _ = fs::remove_file(&done);
-            let outcome: Outcome = toml::from_str(&text).context("cannot read the answer of Zeezou")?;
+            let outcome: Outcome = toml::from_str(&text).context("cannot read the answer of ZeeZou")?;
             if outcome.ok {
                 return Ok(());
             }
@@ -297,10 +283,10 @@ fn send(layout: &Layout, action: &str, service: &str) -> Result<()> {
         }
         if !is_running(layout) {
             let _ = fs::remove_file(&order);
-            bail!("Zeezou stopped before it answered.");
+            bail!("ZeeZou stopped before it answered.");
         }
         if Instant::now() > deadline {
-            bail!("Zeezou did not answer in 5 minutes. See {}", layout.logs().join("zez.log").display());
+            bail!("ZeeZou did not answer in 5 minutes. See {}", layout.logs().join("zez.log").display());
         }
         sleep(Duration::from_millis(100));
     }
@@ -514,7 +500,7 @@ fn obey(cx: &Cx, live: &mut Live, specs: &[Spec], order: &Order) -> Result<()> {
 fn wait_listening(job: &Job, service: &mut Running, port: u16, log: &str) -> Result<()> {
     let deadline = Instant::now() + Duration::from_secs(90);
     loop {
-        if win::listeners().iter().any(|&(p, pid)| p == port && job.contains(pid)) {
+        if sys::listeners().iter().any(|&(p, pid)| p == port && job.contains(pid)) {
             return Ok(());
         }
         if let Some(status) = service.child.try_wait()? {
@@ -589,7 +575,7 @@ fn start_mailpit(cx: &Cx, live: &mut Live, spec: &Spec) -> Result<()> {
     services::check_port("Mailpit SMTP", cx.ports.smtp)?;
     let data = cx.layout.data().join("mailpit");
     fs::create_dir_all(&data)?;
-    let mut mailpit = services::command(&app.dir.join("mailpit.exe"), cx.layout);
+    let mut mailpit = services::command(&app.dir.join(sys::exe("mailpit")), cx.layout);
     mailpit
         .args(["--smtp", &format!("127.0.0.1:{}", cx.ports.smtp)])
         .args(["--listen", &format!("127.0.0.1:{}", cx.ports.mail)])
@@ -609,7 +595,7 @@ fn start_mailpit(cx: &Cx, live: &mut Live, spec: &Spec) -> Result<()> {
 
 fn start_php(cx: &Cx, live: &mut Live, spec: &Spec, index: usize) -> Result<()> {
     let app = &cx.plan.php[index];
-    let mut php = services::command(&app.dir.join("php-cgi.exe"), cx.layout);
+    let mut php = services::command(&app.dir.join(sys::exe("php-cgi")), cx.layout);
     php.arg("-c")
         .arg(services::php_ini(cx.layout, &app.version))
         .args(["-b", &format!("127.0.0.1:{}", spec.port)])
@@ -624,7 +610,7 @@ fn stop_one(cx: &Cx, live: &mut Live, id: &str, port: u16) {
         shut_down_one(cx, &mut service);
         // The workers of php-cgi may hold the port for a moment after their parent has ended.
         let deadline = Instant::now() + Duration::from_secs(10);
-        while win::listeners().iter().any(|(p, _)| *p == port) && Instant::now() < deadline {
+        while sys::listeners().iter().any(|(p, _)| *p == port) && Instant::now() < deadline {
             sleep(Duration::from_millis(100));
         }
     }

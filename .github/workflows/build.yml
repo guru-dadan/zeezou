@@ -1,0 +1,73 @@
+name: Build
+
+# Builds ZeeZou on Windows, Linux, and macOS, so that a change that breaks one of them shows up.
+# It starts on a push to main, on a pull request, or by hand. It makes no release and uploads nothing.
+#
+# Only Windows has been run for real. Linux and macOS build here, and the tests there are
+# allowed to fail until the code has been tried on those systems.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows (x86_64)
+            os: windows-latest
+            tests_must_pass: true
+          - name: Linux (x86_64)
+            os: ubuntu-latest
+            tests_must_pass: false
+          - name: macOS (Apple silicon)
+            os: macos-latest
+            tests_must_pass: false
+          - name: macOS (Intel)
+            os: macos-latest
+            target: x86_64-apple-darwin
+            tests_must_pass: false
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy
+          rustup default stable
+          if [ -n "${{ matrix.target }}" ]; then rustup target add "${{ matrix.target }}"; fi
+
+      - name: Format
+        run: cargo fmt --check
+
+      - name: Build
+        shell: bash
+        run: |
+          target=""
+          if [ -n "${{ matrix.target }}" ]; then target="--target ${{ matrix.target }}"; fi
+          cargo build --locked --workspace $target
+
+      - name: Clippy
+        shell: bash
+        run: |
+          target=""
+          if [ -n "${{ matrix.target }}" ]; then target="--target ${{ matrix.target }}"; fi
+          cargo clippy --locked --workspace --all-targets $target
+
+      # An Intel build on an Apple silicon runner cannot be run, so it is only built.
+      - name: Test
+        if: ${{ !matrix.target }}
+        continue-on-error: ${{ !matrix.tests_must_pass }}
+        run: cargo test --locked --workspace

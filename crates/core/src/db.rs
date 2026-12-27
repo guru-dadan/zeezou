@@ -4,21 +4,19 @@
 //! so the new series keeps its own root password. An import never overwrites a table that exists.
 
 use std::fs::{self, File};
-use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::thread::sleep;
 use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{Context, Result, bail};
-use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
 
 use crate::daemon;
 use crate::layout::{Layout, slashes};
 use crate::manifest::series;
 use crate::mysql;
 use crate::services::{self, App};
-use crate::win::{self, Job};
+use crate::sys::{self, Job};
 
 /// The end of the error that says that a series has nothing to export. A program that exports everything can tell it from a real failure.
 pub const NOTHING_TO_EXPORT: &str = "has no databases of yours to export";
@@ -55,7 +53,7 @@ impl Drop for TempServer {
     }
 }
 
-/// The server of a series. When Zeezou runs it, that server is used. Otherwise one is started on a free port,
+/// The server of a series. When ZeeZou runs it, that server is used. Otherwise one is started on a free port,
 /// and a series that has no data yet is created if `create` says so.
 fn connect(layout: &Layout, wanted: Option<&str>, create: bool) -> Result<Server> {
     let settings = layout.settings()?;
@@ -80,10 +78,10 @@ fn connect(layout: &Layout, wanted: Option<&str>, create: bool) -> Result<Server
         bail!("MySQL {wanted_series} has no data yet, so there is nothing to export.");
     }
     let ports = &settings.ports;
-    let port = win::free_port(ports.mysql.saturating_add(200), &[ports.http, ports.php, ports.smtp, ports.mail])
+    let port = sys::free_port(ports.mysql.saturating_add(200), &[ports.http, ports.php, ports.smtp, ports.mail])
         .context("no free port for MySQL")?;
     // If this program is stopped, the job ends the server that it started. Only the server is in the job,
-    // so that nothing else that this program starts later (the services of Zeezou) is ended with it.
+    // so that nothing else that this program starts later (the services of ZeeZou) is ended with it.
     let job = Job::new()?;
     println!("Starting MySQL {} on port {port} for this command...", app.version);
     let mut started = mysql::start(layout, &app, port)?;
@@ -104,9 +102,9 @@ fn connect(layout: &Layout, wanted: Option<&str>, create: bool) -> Result<Server
 
 /// A MySQL tool of the server's version, aimed at the server.
 fn tool(server: &Server, name: &str) -> Command {
-    let mut c = Command::new(server.app.dir.join("bin").join(name));
+    let mut c = Command::new(server.app.dir.join("bin").join(sys::exe(name)));
     c.arg(format!("--defaults-file={}", slashes(&server.client))).arg(format!("--port={}", server.port));
-    c.creation_flags(CREATE_NO_WINDOW);
+    sys::hide_window(&mut c);
     c
 }
 
@@ -126,7 +124,7 @@ pub fn export(layout: &Layout, wanted: Option<&str>, file: Option<PathBuf>) -> R
     let server = connect(layout, wanted, false)?;
     let name = series(&server.app.version);
     let listed = run({
-        let mut c = tool(&server, "mysql.exe");
+        let mut c = tool(&server, "mysql");
         c.args(["-N", "-B", "-e"]).arg(format!(
             "SELECT schema_name FROM information_schema.schemata WHERE schema_name NOT IN ({SYSTEM_SCHEMAS}) ORDER BY schema_name"
         ));
@@ -150,7 +148,7 @@ pub fn export(layout: &Layout, wanted: Option<&str>, file: Option<PathBuf>) -> R
     if let Some(parent) = file.parent() {
         fs::create_dir_all(parent)?;
     }
-    let mut dump = tool(&server, "mysqldump.exe");
+    let mut dump = tool(&server, "mysqldump");
     dump.args([
         "--routines",
         "--events",
@@ -180,7 +178,7 @@ pub fn import(layout: &Layout, file: &Path, wanted: Option<&str>) -> Result<()> 
         bail!("{} does not exist.", file.display());
     }
     let server = connect(layout, wanted, true)?;
-    let mut client = tool(&server, "mysql.exe");
+    let mut client = tool(&server, "mysql");
     client.arg("--default-character-set=utf8mb4").stdin(File::open(&file)?);
     run(client).with_context(|| {
         "the import stopped at the first error. A table that already exists is never replaced, so import into an empty MySQL, or drop it first"

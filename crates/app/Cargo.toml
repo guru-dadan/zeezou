@@ -2,7 +2,7 @@
 name = "zeezou-app"
 version.workspace = true
 edition.workspace = true
-description = "The Zeezou desktop app."
+description = "The ZeeZou desktop app."
 
 [[bin]]
 name = "zeezou"
@@ -13,3 +13,7 @@ anyhow.workspace = true
 eframe.workspace = true
 tray-icon.workspace = true
 zeezou-core.workspace = true
+
+# On Linux the window needs a backend. Both load the system libraries when the app starts.
+[target.'cfg(target_os = "linux")'.dependencies]
+eframe = { workspace = true, features = ["x11", "wayland"] }
