@@ -2,7 +2,7 @@
 
 **Your dev stack, unzipped and ready.**
 
-Zeezou is a free, portable local server manager for Windows, Linux, and macOS. Download PHP, Nginx, MySQL, and other tools, run them from one folder, and switch versions when you need to. No installers and no license keys.
+Zeezou is a free, portable local server manager for Windows, Linux, and macOS. Download PHP, Nginx, MySQL, and other tools, run them from one folder, and switch versions when you need to. No installer is needed, and there are no license keys.
 
 > **Status: early development.** There is no release yet. `install`, `start`, `stop`, and `status` work on Windows when built from source; the other commands below show the intended design. See the [roadmap](ROADMAP.md) for progress.
 
@@ -87,7 +87,7 @@ Every folder in `www/` is a site, and each can use its own PHP version:
 
 Folder names may use `a-z`, `0-9`, and `-`. If a site has a `public/index.php`, only `public/` is served. Use `php@default` to remove a choice. Changes apply after `zez stop` and `zez start`.
 
-Email is caught by Mailpit, which is optional. Read it at `http://127.0.0.1:8025`. PHP's `mail()` is routed there automatically. Frameworks that speak SMTP themselves, such as Laravel, need host `127.0.0.1` and port `1025`, with no username or password.
+Email is caught by Mailpit, which is optional. Read it at `http://127.0.0.1:8025`, or `http://localhost:8025`. Other host names are refused. PHP's `mail()` is routed there automatically. Frameworks that speak SMTP themselves, such as Laravel, need host `127.0.0.1` and port `1025`, with no username or password.
 
 Each MySQL series has its own data folder, such as `data/mysql-9.7`, and its own root password in `config/mysql-client-9.7.ini`. Changing series never upgrades or moves your databases: a new series starts empty.
 
@@ -104,6 +104,18 @@ Windows comes first, followed by Linux and macOS.
 | Apache | v0.5 | v0.5 | v0.6 |
 
 More packages are listed in the [roadmap](ROADMAP.md).
+
+## Releases
+
+Versions start at 0.0.1. A release is built by hand from GitHub Actions, and a version that was already built is refused. Each release has three downloads:
+
+| File | Use it to |
+|---|---|
+| `zez-<version>-windows-x86_64-setup.exe` | Install Zeezou for your user account. No admin rights are needed. It can add `zez` to your PATH. |
+| `zez-<version>-windows-x86_64-portable.zip` | Run Zeezou from any folder. Nothing is installed. |
+| `zez-<version>-windows-x86_64-update.zip` | Upgrade an older copy. |
+
+To upgrade, run `zez stop`, then either run the newer setup, or unzip the update file over your Zeezou folder and replace the files. Your sites, databases, downloaded programs, and settings are kept. The files are not signed yet, so Windows SmartScreen may show a warning. Each release also lists a SHA-256 checksum for every file. See [docs/releasing.md](docs/releasing.md).
 
 ## Can I use it in production?
 

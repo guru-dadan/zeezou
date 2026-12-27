@@ -83,3 +83,17 @@ Tested on 2026-12-26 with the official `mysql-9.7.4.1-winx64.zip` (the server re
 | Go back to 8.4.13 after that | MySQL refuses to start: downgrade is not permitted |
 
 Because of this, `zez` gives each series its own data folder. Installing 9.7 does not switch away from a series that already has data. `zez use mysql@9.7` switches, and starts with an empty database. Tested by switching from 8.4 to 9.7 and back: the 8.4 rows were intact.
+
+## Mailpit
+
+Tested on 2026-12-27 with the official `mailpit-windows-amd64.zip` v1.35.1, installed by `zez install mailpit` (the SHA-256 in the manifest matched).
+
+| Test | Result |
+|---|---|
+| `mail()` from PHP 8.4, 8.3, and 7.4, each served by its own site | All three caught, with the right sender and subject |
+| Mail kept after `zez stop` and `zez start` | Kept |
+| Database made by Mailpit 1.22.3, opened by 1.35.1 | Opened, old messages intact |
+| Connections to hosts outside this computer | None. The version check is off (`latest='disabled'`) |
+| Web page with another `Host` header, such as `evil.example` | `200` at first, so a web page could read mail by DNS rebinding. Now `403` with `MP_ALLOWED_HOSTS=127.0.0.1,localhost`, and `127.0.0.1` and `localhost` still work |
+
+Mailpit versions that do not know `MP_ALLOWED_HOSTS` ignore it. The environment variable is used instead of a flag for that reason.

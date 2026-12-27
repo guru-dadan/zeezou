@@ -1,7 +1,7 @@
 //! `zez`, the command line of Zeezou.
 
 #[cfg(not(windows))]
-compile_error!("zez v0.1 supports Windows only. Linux is planned for v0.4.");
+compile_error!("zez supports Windows only for now. Linux is planned for v0.4.");
 
 mod daemon;
 mod install;

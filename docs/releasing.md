@@ -1,0 +1,35 @@
+# Releasing
+
+A release is built by hand from GitHub Actions. Nothing is built when you push.
+
+1. Raise `version` in `Cargo.toml`. The first build is `0.0.1`. Run `cargo build` so that `Cargo.lock` follows, then commit and push to `main`.
+2. On GitHub, open **Actions**, choose **Release**, pick the `main` branch, and click **Run workflow**.
+
+## What the workflow does
+
+1. **Check the version.** The version must be three numbers, such as `0.0.2`, and higher than the last build. The last build is the highest tag named `v<number>.<number>.<number>`. If the version is the same or lower, the run stops here with a message and nothing is built.
+2. **Build for Windows.** It runs the tests, builds `zez.exe`, and confirms that `zez.exe --version` matches `Cargo.toml`.
+3. **Make the downloads and their checksums.** See the table below.
+4. **Publish.** It checks the files against their checksums, creates the tag `v<version>`, and creates a GitHub release with the files. Versions below `1.0.0` are marked as pre-releases.
+
+## The downloads
+
+| File | What it holds | Built with |
+|---|---|---|
+| `zez-<version>-windows-x86_64-setup.exe` | The installer, for the current user only | Inno Setup, from [installer/zeezou.iss](../installer/zeezou.iss) |
+| `zez-<version>-windows-x86_64-portable.zip` | One folder with `zez.exe`, `packages/`, `README.md`, and `LICENSE` | PowerShell |
+| `zez-<version>-windows-x86_64-update.zip` | `zez.exe` and `packages/` only, with no folder around them | PowerShell |
+| `SHA256SUMS.txt` | The SHA-256 of the three files above | PowerShell |
+
+**Setup.** It installs to `%LOCALAPPDATA%\Programs\Zeezou` and asks for no admin rights, because Zeezou keeps its sites, databases, and downloaded programs next to `zez.exe`. It can add that folder to the user's PATH. It runs `zez stop` before it replaces files, and uninstalling removes only the files it installed, never the user's data. Running a newer setup over an older install is an update.
+
+**Update.** Unzipping it over a Zeezou folder replaces `zez.exe` and the manifests in `packages/`. It holds no `data/`, `apps/`, `config/`, `www/`, or `zeezou.toml`, so those are never touched, and a manifest that the user added to `packages/` stays. `zez.exe` cannot be replaced while services run, so run `zez stop` first.
+
+## Good to know
+
+- A run that fails before the publish step leaves no tag. Fix the problem and run it again with the same version.
+- A version that was built cannot be built again, even if its release is deleted, as long as its tag exists. Raise the version instead.
+- Only the `main` branch can be released.
+- The installer script keeps the same `AppId` forever. Changing it makes Windows treat a new setup as a different program, and the old one would stay installed.
+- Inno Setup comes with the `windows-latest` runner image. If a run says that it is missing, the image changed.
+- Nothing is code-signed yet, so Windows SmartScreen may warn about the setup and `zez.exe`.

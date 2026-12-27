@@ -324,7 +324,10 @@ fn start_services(
             .arg("--log-file")
             .arg(layout.logs().join("mailpit.log"))
             // Mailpit otherwise asks GitHub about new versions.
-            .env("MP_DISABLE_VERSION_CHECK", "true");
+            .env("MP_DISABLE_VERSION_CHECK", "true")
+            // Refuse other Host names, so that a web page cannot read the mail by DNS rebinding.
+            // Versions of Mailpit without this setting ignore it.
+            .env("MP_ALLOWED_HOSTS", "127.0.0.1,localhost");
         launch(job, running, state, "Mailpit", &app.version, ports.mail, "mailpit.log", mailpit)?;
         let service = running.last_mut().context("Mailpit was not started")?;
         wait_listening(job, service, ports.smtp, "mailpit.log")?;

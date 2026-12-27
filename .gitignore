@@ -438,3 +438,7 @@ FodyWeavers.xsd
 # Package manifests are source files. The rule above for NuGet folders would hide them.
 !/packages/
 !/packages/*.toml
+
+# Made by the release workflow.
+/stage/
+/dist/

@@ -1,0 +1,163 @@
+name: Release
+
+# This runs only when someone clicks "Run workflow" on the Actions page. Nothing starts it by itself.
+#
+# It builds the version written in Cargo.toml, and refuses when that version is not
+# higher than the last build. Each build leaves a git tag named v<version>.
+#
+# Every release has three downloads and a checksum list:
+#   setup.exe     installs Zeezou for the current user
+#   portable.zip  runs from any folder, nothing is installed
+#   update.zip    only the program files, to unzip over an older version
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One release at a time, so that two clicks cannot build the same version twice.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: Check the version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - name: Build from main only
+        if: github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::Releases are built from the main branch. Choose main in Run workflow."
+          exit 1
+
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # all tags are needed to find the last build
+          persist-credentials: false
+
+      - name: Version must be higher than the last build
+        id: version
+        run: bash .github/scripts/check-version.sh
+
+  build:
+    name: Build for Windows
+    needs: check
+    runs-on: windows-latest
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Test
+        run: cargo test --locked
+
+      - name: Build
+        run: cargo build --release --locked
+
+      - name: The program must report the same version
+        shell: pwsh
+        run: |
+          $reported = (& .\target\release\zez.exe --version).Split(' ')[1]
+          if ($reported -ne $env:VERSION) {
+            throw "zez.exe reports $reported, but Cargo.toml says $env:VERSION."
+          }
+
+      - name: Collect the files
+        shell: pwsh
+        run: |
+          $stage = "stage\zez-$env:VERSION-windows-x86_64"
+          New-Item -ItemType Directory $stage, dist | Out-Null
+          Copy-Item target\release\zez.exe, README.md, LICENSE $stage
+          Copy-Item packages $stage -Recurse
+
+      - name: Portable zip
+        shell: pwsh
+        run: |
+          $name = "zez-$env:VERSION-windows-x86_64"
+          Compress-Archive -Path "stage\$name" -DestinationPath "dist\$name-portable.zip"
+
+      # No top folder, so it can be unzipped straight over an installed or portable copy.
+      # It has no data, apps, or settings, so those are never touched.
+      - name: Update zip
+        shell: pwsh
+        run: |
+          $name = "zez-$env:VERSION-windows-x86_64"
+          Compress-Archive -Path "stage\$name\zez.exe", "stage\$name\packages" -DestinationPath "dist\$name-update.zip"
+
+      - name: Installer
+        shell: pwsh
+        run: |
+          $name = "zez-$env:VERSION-windows-x86_64"
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            throw "Inno Setup is not installed on this runner image: $iscc"
+          }
+          & $iscc "/DAppVersion=$env:VERSION" "/DSourceDir=$PWD\stage\$name" "/DOutputDir=$PWD\dist" installer\zeezou.iss
+          if ($LASTEXITCODE -ne 0) {
+            throw "Inno Setup failed with exit code $LASTEXITCODE."
+          }
+          if (-not (Test-Path "dist\$name-setup.exe")) {
+            throw "Inno Setup did not create dist\$name-setup.exe."
+          }
+
+      - name: Checksums
+        shell: pwsh
+        run: |
+          $lines = Get-ChildItem dist -File | Sort-Object Name | ForEach-Object {
+            "{0}  {1}" -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower(), $_.Name
+          }
+          # One line per file, ended by LF, so that sha256sum can read it on any system.
+          [IO.File]::WriteAllText((Join-Path $PWD "dist\SHA256SUMS.txt"), ($lines -join "`n") + "`n")
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-files
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    name: Publish the release
+    needs: [check, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # creates the tag and the release
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-files
+
+      - name: The files must match their checksums
+        run: sha256sum --check --strict SHA256SUMS.txt
+
+      # This fails when the tag or the release already exists, a second guard after the check job.
+      - name: Create the release
+        run: |
+          name="zez-$VERSION-windows-x86_64"
+          flags=(--generate-notes)
+          case "$VERSION" in 0.*) flags+=(--prerelease) ;; esac
+          notes=$(cat <<'NOTES'
+          Which file to download:
+
+          - **setup.exe** installs Zeezou for the current user. It needs no admin rights.
+          - **portable.zip** runs from any folder. Nothing is installed.
+          - **update.zip** upgrades an older copy. Run `zez stop`, then unzip it over the old folder. Your sites, databases, and settings are kept.
+          - **SHA256SUMS.txt** lists the checksum of each file.
+
+          The files are not signed yet, so Windows SmartScreen may show a warning.
+          NOTES
+          )
+          gh release create "v$VERSION" \
+            "$name-setup.exe" "$name-portable.zip" "$name-update.zip" SHA256SUMS.txt \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "zez $VERSION" \
+            --notes "$notes" \
+            "${flags[@]}"

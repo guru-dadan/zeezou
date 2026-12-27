@@ -48,9 +48,9 @@ pub struct SiteSettings {
 }
 
 impl Layout {
-    /// `ZEZ_HOME` if set, otherwise the folder that holds `zez.exe`.
+    /// `ZEZ_HOME` if it has a value, otherwise the folder that holds `zez.exe`.
     pub fn discover() -> Result<Self> {
-        let root = match std::env::var_os("ZEZ_HOME") {
+        let root = match std::env::var_os("ZEZ_HOME").filter(|home| !home.is_empty()) {
             Some(home) => PathBuf::from(home),
             None => std::env::current_exe()?.parent().context("zez has no parent folder")?.to_path_buf(),
         };
