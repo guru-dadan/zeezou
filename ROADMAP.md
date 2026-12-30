@@ -43,7 +43,7 @@ Packages:
 - [x] Fallback URLs, because PHP moves old Windows releases to an archive folder
 - [x] `zez install`: download, verify, and extract
 - [x] First packages: PHP, Nginx, MySQL
-- [ ] Each release has a setup program, a portable zip, and an update zip
+- [x] Each release has a setup program, a portable zip, and an update zip (built by GitHub Actions: v0.0.1 to v0.0.3 for Windows, and v0.0.1 for Linux and macOS too)
 - [x] Clear message when the Visual C++ runtime is missing
 
 Services:
@@ -125,7 +125,7 @@ Sites:
 ## v1.0: Stable
 
 - [ ] Manifest format and folder layout frozen, with migrations for any later change
-- [ ] Automated tests on all three systems
+- [ ] Automated tests on all three systems (they run in `build.yml`, and the last run on Linux and macOS failed in two tests that named Windows. They are fixed, and a green run is still to be seen)
 - [ ] In-app updates: built, and tried against a copy of GitHub on this computer (the unzip way, with the app coming back), but not yet against a real release
 - [ ] Complete documentation and contributor guide
 

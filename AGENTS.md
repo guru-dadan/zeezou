@@ -141,4 +141,5 @@ A release is built by hand from GitHub Actions and is refused when its version i
 - Never test the app by starting it again while an earlier one still runs: the second one only wakes the first and ends, and the test sees nothing wrong. End the earlier one first.
 - On the maintainer's PC, Avast starts a second copy of a new program in a sandbox for a few seconds, and that copy makes the same requests as the real one but leaves no files. A test that counts requests must tell them apart by the process number in the name of the client.
 - Antivirus programs can slow the first start of a new unsigned `.exe` and can re-sign HTTPS traffic. Downloads use the Windows certificate store for this reason.
+- A job that runs in a container (the Linux builds) runs its `run:` steps with `sh`, not bash, so arrays and `[[ ]]` fail with "Syntax error: ( unexpected". Such a job needs `defaults: run: shell: bash`. The release of 0.0.4 failed on this, and `build.yml` did not show it because its steps name `shell: bash` one by one.
 - `.gitattributes` keeps `*.sh` files on LF. A CRLF script fails on the Linux runner.

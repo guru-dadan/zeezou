@@ -641,11 +641,11 @@ mod tests {
                 "/releases/download/v0.0.2/SHA256SUMS.txt".into(),
                 format!("{}  something-else.zip\n", "1".repeat(64)).into_bytes(),
             ),
-            ("/releases/download/v0.0.2/zez-0.0.2-windows-x86_64-update.zip".into(), b"zip".to_vec()),
+            (format!("/releases/download/v0.0.2/{}", asset_name("0.0.2")), b"zip".to_vec()),
         ]);
         let dir = folder("fetch-none");
         let error = fetch(&base, "0.0.2", &dir).unwrap_err().to_string();
-        assert!(error.contains("has no zez-0.0.2-windows-x86_64-update.zip"), "{error}");
+        assert!(error.contains(&format!("has no {}", asset_name("0.0.2"))), "{error}");
         // No list of checksums at all.
         let error = fetch(&serve_routes(vec![]), "0.0.2", &dir).unwrap_err().to_string();
         assert!(error.contains("404"), "{error}");
@@ -828,6 +828,10 @@ mod tests {
 
     #[test]
     fn the_update_is_always_the_zip_of_the_release() {
-        assert_eq!(asset_name("0.0.2"), "zez-0.0.2-windows-x86_64-update.zip");
+        // The name holds the system that runs the app, so each system takes its own file.
+        assert_eq!(asset_name("0.0.2"), format!("zez-0.0.2-{}-update.zip", sys::PLATFORM));
+        if cfg!(windows) {
+            assert_eq!(asset_name("0.0.2"), "zez-0.0.2-windows-x86_64-update.zip");
+        }
     }
 }

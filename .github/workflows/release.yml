@@ -172,6 +172,11 @@ jobs:
     if: ${{ needs.check.outputs.unix != '[]' }}
     runs-on: ${{ matrix.os }}
     container: ${{ matrix.container }}
+    # A job in a container runs its steps with sh, which is dash on Ubuntu and has no arrays.
+    # The steps below are written for bash, so it is asked for by name.
+    defaults:
+      run:
+        shell: bash
     strategy:
       fail-fast: true
       # The list comes from the boxes ticked in Run workflow. The Intel Mac is built on the

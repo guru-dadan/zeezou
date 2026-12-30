@@ -3,8 +3,8 @@ name: Build
 # Builds ZeeZou on Windows, Linux, and macOS, so that a change that breaks one of them shows up.
 # It starts on a push to main, on a pull request, or by hand. It makes no release and uploads nothing.
 #
-# Only Windows has been run for real. Linux and macOS build here, and the tests there are
-# allowed to fail until the code has been tried on those systems.
+# Only Windows has been run for real. Linux and macOS build here, and their tests must pass too.
+# The Intel Mac is only built, because its program cannot be started on the Apple silicon runner.
 on:
   push:
     branches: [main]
@@ -33,10 +33,10 @@ jobs:
           - name: Linux (x86_64)
             os: ubuntu-latest
             container: ubuntu:22.04
-            tests_must_pass: false
+            tests_must_pass: true
           - name: macOS (Apple silicon)
             os: macos-latest
-            tests_must_pass: false
+            tests_must_pass: true
           - name: macOS (Intel)
             os: macos-latest
             target: x86_64-apple-darwin
