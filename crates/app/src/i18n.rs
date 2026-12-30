@@ -118,10 +118,6 @@ const INDONESIAN: &[(&str, &str)] = &[
     ("Not responding", "Tidak merespons"),
     ("Start", "Jalankan"),
     ("Stop", "Hentikan"),
-    (
-        "Start all and Stop all are at the top. Each service also has a button of its own.",
-        "Jalankan semua dan Hentikan semua ada di atas. Setiap layanan juga punya tombolnya sendiri.",
-    ),
     // Sites
     ("Open", "Buka"),
     (
@@ -274,6 +270,18 @@ const INDONESIAN: &[(&str, &str)] = &[
     ("Checking...", "Memeriksa..."),
     ("Version {}", "Versi {}"),
     ("Computer", "Komputer"),
+    ("Dashboard", "Dasbor"),
+    ("Port {}", "Port {}"),
+    ("Address", "Alamat"),
+    ("Configuration files", "File konfigurasi"),
+    ("Logs", "Catatan (log)"),
+    ("This service is not here. Go back to Services.", "Layanan ini tidak ada. Kembali ke Layanan."),
+    (
+        "Start all and Stop all are at the top. Each service also has a switch of its own.",
+        "Jalankan semua dan Hentikan semua ada di atas. Setiap layanan juga punya saklar sendiri.",
+    ),
+    ("Files", "File"),
+    ("The folder of ZeeZou", "Folder ZeeZou"),
     (
         "This asks github.com for the newest version. Nothing about you is sent.",
         "Ini bertanya ke github.com versi terbaru. Tidak ada data tentang Anda yang dikirim.",

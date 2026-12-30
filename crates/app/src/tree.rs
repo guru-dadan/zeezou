@@ -8,6 +8,7 @@ use eframe::egui::{
 };
 
 use crate::app::{View, ZeezouApp};
+use crate::glyph::Glyph;
 use crate::i18n::{t, tf};
 use crate::theme::{self, Palette};
 use crate::widgets;
@@ -124,7 +125,7 @@ fn chevron(ui: &mut Ui, open: bool, color: Color32) -> egui::Response {
 fn target(app: &ZeezouApp, path: &Path, is_dir: bool) -> View {
     let root = &app.layout.root;
     if path == root {
-        return View::Home;
+        return View::Folder(root.clone());
     }
     if !is_dir {
         return View::File(path.to_path_buf());
@@ -166,7 +167,7 @@ fn tag(app: &ZeezouApp, path: &Path) -> Option<(String, bool)> {
 fn is_current(app: &ZeezouApp, path: &Path, view: &View) -> bool {
     match &app.view {
         View::Folder(p) | View::File(p) => p == path,
-        View::Home => path == app.layout.root,
+        View::Home => false,
         other => other == view && path != app.layout.root,
     }
 }
@@ -191,8 +192,9 @@ fn node(app: &mut ZeezouApp, ui: &mut Ui, p: &Palette, entry: &Entry, depth: usi
         } else {
             ui.add_space(28.0);
         }
+        let glyph = if entry.is_dir { Glyph::Folder } else { Glyph::File };
         let note = tag.as_ref().map(|(text, good)| (text.as_str(), if *good { p.good } else { p.muted }));
-        if widgets::row(ui, p, &entry.name, selected, vec2(ui.available_width(), 32.0), note).clicked() {
+        if widgets::row(ui, p, &entry.name, selected, vec2(ui.available_width(), 32.0), Some(glyph), note).clicked() {
             if entry.is_dir {
                 app.tree_open.insert(entry.path.clone());
             }
@@ -214,8 +216,12 @@ pub fn show(app: &mut ZeezouApp, ui: &mut Ui, p: &Palette) {
 
 /// The page of a folder: what is in it.
 pub fn folder_page(app: &mut ZeezouApp, ui: &mut Ui, p: &Palette, dir: &Path) {
-    let title = dir.file_name().map_or_else(|| t("Folder"), |n| n.to_string_lossy().into_owned());
-    ui.label(RichText::new(title).size(26.0).color(p.text));
+    let title = if dir == app.layout.root {
+        t("Computer")
+    } else {
+        dir.file_name().map_or_else(|| t("Folder"), |n| n.to_string_lossy().into_owned())
+    };
+    ui.label(theme::bold(title).size(28.0).color(p.text));
     let list = entries(app, dir);
     if list.is_empty() {
         ui.label(RichText::new(t("This folder is empty.")).color(p.muted));
@@ -223,7 +229,17 @@ pub fn folder_page(app: &mut ZeezouApp, ui: &mut Ui, p: &Palette, dir: &Path) {
     for entry in list {
         let view = target(app, &entry.path, entry.is_dir);
         let text = if entry.is_dir { format!("{}/", entry.name) } else { entry.name.clone() };
-        if widgets::row(ui, p, &text, false, vec2(ui.available_width(), 40.0), None).clicked() {
+        if widgets::row(
+            ui,
+            p,
+            &text,
+            false,
+            vec2(ui.available_width(), 44.0),
+            Some(if entry.is_dir { Glyph::Folder } else { Glyph::File }),
+            None,
+        )
+        .clicked()
+        {
             app.go(view);
         }
     }
@@ -234,7 +250,7 @@ pub fn file_page(app: &mut ZeezouApp, ui: &mut Ui, p: &Palette, path: &Path) {
     let title = path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
     let (mut save, mut revert) = (false, false);
     ui.horizontal(|ui| {
-        ui.label(RichText::new(title).size(26.0).color(p.text));
+        ui.label(theme::bold(title).size(28.0).color(p.text));
         if app.file.dirty() {
             ui.label(RichText::new(t("Unsaved changes")).color(p.muted));
         }

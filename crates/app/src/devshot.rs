@@ -45,6 +45,7 @@ pub fn initial_view(app: &ZeezouApp) -> Option<View> {
     let inside = || app.layout.root.join(rest);
     Some(match kind {
         "services" => View::Services,
+        "service" => View::Service(rest.to_string()),
         "sites" => View::Sites,
         "site" => View::Site(rest.to_string()),
         "packages" => View::Packages,

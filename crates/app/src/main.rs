@@ -6,6 +6,7 @@ mod app;
 mod data;
 #[cfg(debug_assertions)]
 mod devshot;
+mod glyph;
 mod i18n;
 mod icon;
 mod theme;

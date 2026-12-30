@@ -1,6 +1,6 @@
 //! The pages in the middle of the window.
 
-use eframe::egui::{self, Button, ComboBox, Frame, Grid, RichText, Stroke, Ui, vec2};
+use eframe::egui::{self, Button, ComboBox, Frame, RichText, Stroke, Ui, vec2};
 use zeezou_core::manifest::series;
 use zeezou_core::services;
 
@@ -9,6 +9,7 @@ use crate::data::{self, Status};
 use crate::i18n::{t, tf};
 use crate::theme::{self, Palette};
 use crate::tree;
+use crate::widgets;
 
 /// A note at the top of every page when a newer version of ZeeZou was released.
 pub fn update_note(app: &mut ZeezouApp, ui: &mut Ui, p: &Palette) {
@@ -78,6 +79,7 @@ pub fn show(app: &mut ZeezouApp, ui: &mut Ui, p: &Palette) {
             sites_page(app, ui, p, false);
         }
         View::Services => services_page(app, ui, p),
+        View::Service(id) => service_page(app, ui, p, &id),
         View::Sites => sites_page(app, ui, p, true),
         View::Site(name) => site_page(app, ui, p, &name),
         View::Packages => packages_page(app, ui, p),
@@ -127,7 +129,52 @@ fn plain(text: &str) -> Button<'static> {
 }
 
 fn title(ui: &mut Ui, p: &Palette, text: &str) {
-    ui.label(RichText::new(text).size(26.0).color(p.text));
+    ui.label(theme::bold(text).size(28.0).color(p.text));
+}
+
+/// The heading of a part of a page.
+fn heading(ui: &mut Ui, p: &Palette, text: &str) {
+    ui.label(theme::bold(text).size(19.0).color(p.text));
+}
+
+/// A line under a row of a list, but not under the last one.
+fn separator(ui: &Ui, p: &Palette, rect: egui::Rect) {
+    ui.painter().hline(rect.x_range(), rect.bottom(), Stroke::new(1.0, p.border));
+}
+
+/// A small label with a soft background, such as the PHP version of a site.
+fn chip(ui: &mut Ui, p: &Palette, text: &str) {
+    Frame::new().fill(p.sidebar).corner_radius(6).inner_margin(egui::Margin::symmetric(8, 2)).show(ui, |ui| {
+        ui.label(RichText::new(text).size(13.5).color(p.text));
+    });
+}
+
+/// A round mark in front of a state. The words say the same, so the color is never the only sign.
+fn dot(ui: &mut Ui, color: egui::Color32) {
+    let (rect, _) = ui.allocate_exact_size(vec2(12.0, 12.0), egui::Sense::hover());
+    ui.painter().circle_filled(rect.center(), 5.0, color);
+}
+
+/// A box with a line around it and rows inside. Each row has its own padding and a line under it.
+fn list_box(ui: &mut Ui, p: &Palette, rows: usize, mut row: impl FnMut(&mut Ui, usize)) {
+    Frame::new().fill(p.page).stroke(Stroke::new(1.0, p.border)).corner_radius(12).show(ui, |ui| {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        // The line around the box is drawn outside this width, so it is taken off.
+        ui.set_width(ui.available_width() - 2.0);
+        for i in 0..rows {
+            let shown = Frame::new().inner_margin(egui::Margin::symmetric(16, 6)).show(ui, |ui| {
+                let width = ui.available_width();
+                // The row is 44 points high, and what is in it is in the middle.
+                ui.allocate_ui_with_layout(vec2(width, 44.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.set_min_size(vec2(width, 44.0));
+                    row(ui, i);
+                });
+            });
+            if i + 1 < rows {
+                separator(ui, p, shown.response.rect);
+            }
+        }
+    });
 }
 
 fn muted(ui: &mut Ui, p: &Palette, text: &str) {
@@ -151,8 +198,84 @@ fn note(ui: &mut Ui, p: &Palette, text: &str) {
     });
 }
 
+/// Nginx first, as in the design, and then what it needs and what comes with it.
+pub fn service_rank(name: &str) -> usize {
+    match name.to_ascii_lowercase().as_str() {
+        "nginx" => 0,
+        "php" => 1,
+        "mysql" => 2,
+        _ => 3,
+    }
+}
+
+/// One service as it is shown in the cards: id, name, version, port, and status.
+type ServiceRow = (String, String, String, u16, Status);
+
+/// The words and the color for a status. The color is never the only sign.
+fn status_look(p: &Palette, status: Status) -> (String, egui::Color32) {
+    match status {
+        Status::Running => (t("Running"), p.good),
+        Status::Stopped => (t("Stopped"), p.muted),
+        Status::Down => (t("Not responding"), p.bad),
+    }
+}
+
+/// One service as a card: a tile with its letter, its name, its version, its port, and a switch.
+fn service_card(app: &mut ZeezouApp, ui: &mut Ui, p: &Palette, row: &ServiceRow, width: f32, idle: bool) {
+    let (id, name, version, port, status) = row;
+    let running = *status != Status::Stopped;
+    let (words, color) = status_look(p, *status);
+    let shadow = egui::Shadow { offset: [0, 2], blur: 10, spread: 0, color: egui::Color32::from_black_alpha(22) };
+    Frame::new()
+        .fill(p.page)
+        .stroke(Stroke::new(1.0, p.border))
+        .corner_radius(14)
+        .inner_margin(16)
+        .shadow(shadow)
+        .show(ui, |ui| {
+            // The margin and the line are drawn outside this width.
+            ui.set_width(width - 34.0);
+            // Its parts go top to bottom, whatever the layout of the row around the card.
+            ui.vertical(|ui| {
+                ui.horizontal(|ui| {
+                    widgets::tile(
+                        ui,
+                        &name.chars().next().map_or_else(String::new, String::from),
+                        theme::service_color(name),
+                        48.0,
+                    );
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 2.0;
+                        if ui.add(Button::new(theme::bold(name).size(19.0).color(p.text)).frame(false)).clicked() {
+                            app.go(View::Service(id.clone()));
+                        }
+                        ui.label(
+                            RichText::new(format!("{version}  ·  {}", tf("Port {}", &[&port.to_string()])))
+                                .size(14.0)
+                                .color(p.muted),
+                        );
+                    });
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let label = app.service_label(id);
+                        let toggled =
+                            ui.add_enabled_ui(idle, |ui| widgets::switch(ui, running, &label)).inner.clicked();
+                        if toggled {
+                            app.service(ui.ctx(), id, !running);
+                        }
+                    });
+                });
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    dot(ui, color);
+                    ui.label(theme::bold(words).color(color));
+                });
+            });
+        });
+}
+
 fn services_page(app: &mut ZeezouApp, ui: &mut Ui, p: &Palette) {
     title(ui, p, &t("Services"));
+    ui.add_space(4.0);
     let o = &app.overview;
     if o.starting {
         ui.horizontal(|ui| {
@@ -167,55 +290,130 @@ fn services_page(app: &mut ZeezouApp, ui: &mut Ui, p: &Palette) {
         }
         return;
     }
-    let rows: Vec<_> =
+    let mut rows: Vec<ServiceRow> =
         o.services.iter().map(|s| (s.id.clone(), s.name.clone(), s.version.clone(), s.port, s.status)).collect();
+    rows.sort_by_key(|r| service_rank(&r.1));
     let idle = app.busy.is_none();
-    let mut asked = None;
-    Grid::new("services").num_columns(5).spacing([36.0, 14.0]).show(ui, |ui| {
-        for head in ["Name", "Version", "Port", "Status", ""] {
-            ui.label(RichText::new(t(head)).size(14.0).color(p.muted));
-        }
-        ui.end_row();
-        for (id, name, version, port, status) in &rows {
-            ui.label(RichText::new(name).color(p.text));
-            ui.label(RichText::new(version).color(p.text));
-            ui.label(RichText::new(port.to_string()).color(p.text));
-            let (text, color) = match status {
-                Status::Running => (t("Running"), p.good),
-                Status::Stopped => (t("Stopped"), p.muted),
-                Status::Down => (t("Not responding"), p.bad),
-            };
-            ui.label(RichText::new(text).color(color));
-            // A service that should run but does not answer can be stopped, and then started again.
-            let running = *status != Status::Stopped;
-            let button = if running { plain(&t("Stop")) } else { primary(&t("Start")) };
-            let button = button.min_size(vec2(88.0, 40.0));
-            if ui.add_enabled(idle, button).on_hover_text(id.as_str()).clicked() {
-                asked = Some((id.clone(), !running));
+    // Rows are made here, because a row of framed cards does not wrap by itself. The cards share the width.
+    let gap = ui.spacing().item_spacing.x;
+    let available = ui.available_width() - 2.0;
+    let per_row = (((available + gap) / (330.0 + gap)) as usize).max(1);
+    let width = (available - gap * (per_row as f32 - 1.0)) / per_row as f32;
+    for chunk in rows.chunks(per_row) {
+        ui.horizontal_top(|ui| {
+            for row in chunk {
+                service_card(app, ui, p, row, width, idle);
             }
-            ui.end_row();
+        });
+    }
+    ui.add_space(6.0);
+    muted(ui, p, &t("Start all and Stop all are at the top. Each service also has a switch of its own."));
+}
+
+/// The page of one service: its state and its switch, what it listens on, and where its files are.
+fn service_page(app: &mut ZeezouApp, ui: &mut Ui, p: &Palette, id: &str) {
+    let found = app
+        .overview
+        .services
+        .iter()
+        .find(|s| s.id == id)
+        .map(|s| (s.name.clone(), s.version.clone(), s.port, s.status));
+    let Some((name, version, port, status)) = found else {
+        title(ui, p, &t("Services"));
+        note(ui, p, &t("This service is not here. Go back to Services."));
+        if ui.add(plain(&t("Services"))).clicked() {
+            app.go(View::Services);
+        }
+        return;
+    };
+    let running = status != Status::Stopped;
+    let idle = app.busy.is_none();
+    let (words, color) = status_look(p, status);
+    let label = app.service_label(id);
+    ui.horizontal(|ui| {
+        widgets::tile(
+            ui,
+            &name.chars().next().map_or_else(String::new, String::from),
+            theme::service_color(&name),
+            64.0,
+        );
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 2.0;
+            ui.label(theme::bold(&label).size(28.0).color(p.text));
+            ui.horizontal(|ui| {
+                dot(ui, color);
+                ui.label(theme::bold(&words).color(color));
+            });
+        });
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if ui.add_enabled_ui(idle, |ui| widgets::switch(ui, running, &label)).inner.clicked() {
+                app.service(ui.ctx(), id, !running);
+            }
+        });
+    });
+    ui.add_space(14.0);
+    let address = match name.as_str() {
+        "Nginx" => Some(format!("http://localhost:{port}")),
+        "Mailpit" => Some(app.overview.mail_url.clone()),
+        _ => None,
+    };
+    let mut rows = vec![(t("Version"), version), (t("Port"), port.to_string())];
+    if let Some(address) = address.clone() {
+        rows.push((t("Address"), address));
+    }
+    list_box(ui, p, rows.len(), |ui, i| {
+        ui.label(RichText::new(&rows[i].0).color(p.muted));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.label(theme::bold(&rows[i].1).color(p.text));
+        });
+    });
+    ui.add_space(14.0);
+    heading(ui, p, &t("Files"));
+    ui.add_space(2.0);
+    ui.horizontal(|ui| {
+        if ui.add(plain(&t("Configuration files"))).clicked() {
+            app.go(View::Folder(app.layout.config()));
+        }
+        if ui.add(plain(&t("Logs"))).clicked() {
+            app.go(View::Folder(app.layout.logs()));
+        }
+        match name.as_str() {
+            "PHP" if ui.add(plain(&t("PHP versions"))).clicked() => app.go(View::Php),
+            "MySQL" if ui.add(plain(&t("Backups"))).clicked() => app.go(View::Backups),
+            "Nginx" if ui.add(plain(&t("Sites"))).clicked() => app.go(View::Sites),
+            "Mailpit" if running => {
+                if let Some(address) = &address
+                    && ui.add(primary(&t("Open Mailpit"))).clicked()
+                {
+                    open_link(ui, address);
+                }
+            }
+            _ => {}
         }
     });
-    if let Some((id, start)) = asked {
-        app.service(ui.ctx(), &id, start);
-    }
-    muted(ui, p, &t("Start all and Stop all are at the top. Each service also has a button of its own."));
 }
 
 /// One site of the Sites page: its name, address, versions, and two buttons.
-fn site_card(app: &mut ZeezouApp, ui: &mut Ui, p: &Palette, site: &(String, String, String, String)) {
+fn site_card(app: &mut ZeezouApp, ui: &mut Ui, p: &Palette, site: &(String, String, String, String), width: f32) {
     let (name, url, php, mysql) = site;
-    Frame::new().fill(p.page).stroke(Stroke::new(1.0, p.border)).corner_radius(10).inner_margin(16).show(ui, |ui| {
-        ui.set_width(260.0);
+    Frame::new().fill(p.page).stroke(Stroke::new(1.0, p.border)).corner_radius(12).inner_margin(16).show(ui, |ui| {
+        // The margin and the line are drawn outside this width.
+        ui.set_width(width - 34.0);
         // Its parts go top to bottom, whatever the layout of the row around the card.
         ui.vertical(|ui| {
-            if ui.add(Button::new(RichText::new(name).size(18.0).color(p.text)).frame(false)).clicked() {
+            ui.spacing_mut().item_spacing.y = 8.0;
+            if ui.add(Button::new(theme::bold(name).size(19.0).color(p.text)).frame(false)).clicked() {
                 app.go(View::Site(name.clone()));
             }
-            ui.label(RichText::new(url).monospace().size(13.0).color(p.muted));
-            ui.label(RichText::new(format!("PHP {php}    MySQL {mysql}")).color(p.text));
+            if ui.link(RichText::new(url).monospace().size(13.5)).clicked() {
+                open_link(ui, url);
+            }
             ui.horizontal(|ui| {
-                if ui.add(plain(&t("Open"))).clicked() {
+                chip(ui, p, &format!("PHP {php}"));
+                chip(ui, p, &format!("MySQL {mysql}"));
+            });
+            ui.horizontal(|ui| {
+                if ui.add(primary(&t("Open"))).clicked() {
                     open_link(ui, url);
                 }
                 if ui.add(plain(&t("Settings"))).clicked() {
@@ -233,15 +431,15 @@ fn sites_page(app: &mut ZeezouApp, ui: &mut Ui, p: &Palette, with_form: bool) {
     if sites.is_empty() {
         muted(ui, p, &t("There are no sites yet. Create one below, or put a folder in www."));
     }
-    // A card is 260 wide, plus its margins. Rows are made here, because a row of framed cards does not wrap by itself.
-    let card_width = 260.0 + 2.0 * 16.0 + 2.0;
-    let per_row = (((ui.available_width() + ui.spacing().item_spacing.x) / (card_width + ui.spacing().item_spacing.x))
-        as usize)
-        .max(1);
+    // Rows are made here, because a row of framed cards does not wrap by itself. The cards share the width.
+    let gap = ui.spacing().item_spacing.x;
+    let available = ui.available_width() - 2.0;
+    let per_row = (((available + gap) / (300.0 + gap)) as usize).max(1);
+    let width = (available - gap * (per_row as f32 - 1.0)) / per_row as f32;
     for row in sites.chunks(per_row) {
         ui.horizontal_top(|ui| {
             for site in row {
-                site_card(app, ui, p, site);
+                site_card(app, ui, p, site, width);
             }
         });
     }
@@ -249,7 +447,7 @@ fn sites_page(app: &mut ZeezouApp, ui: &mut Ui, p: &Palette, with_form: bool) {
         return;
     }
     ui.add_space(12.0);
-    ui.label(RichText::new(t("New site name")).color(p.text));
+    heading(ui, p, &t("New site name"));
     ui.horizontal(|ui| {
         ui.add(field(&mut app.new_site, 300.0));
         if ui.add(primary(&t("Create site"))).clicked() {
@@ -268,7 +466,7 @@ fn series_choice(
     default_label: &str,
 ) -> bool {
     let before = current.clone();
-    ui.label(label);
+    ui.label(theme::bold(label));
     let shown = if current == "default" { default_label.to_string() } else { current.clone() };
     ComboBox::from_id_salt(id).selected_text(shown).width(260.0).show_ui(ui, |ui| {
         ui.selectable_value(current, "default".to_string(), default_label);
@@ -299,13 +497,17 @@ fn site_page(app: &mut ZeezouApp, ui: &mut Ui, p: &Palette, name: &str) {
     let default_mysql =
         app.overview.version_of("MySQL").map_or_else(|| t("the default"), |v| tf("Default (MySQL {})", &[&series(v)]));
     let mut changed = Vec::new();
-    if series_choice(ui, "site-php", &t("PHP version for this site"), &php_options, &mut php, &default_php) {
-        changed.push(("php", php));
-    }
-    ui.add_space(8.0);
-    if series_choice(ui, "site-mysql", &t("MySQL series for this site"), &mysql_options, &mut mysql, &default_mysql) {
-        changed.push(("mysql", mysql));
-    }
+    let card_width = ui.available_width().min(520.0);
+    card(ui, p, card_width, false, |ui| {
+        if series_choice(ui, "site-php", &t("PHP version for this site"), &php_options, &mut php, &default_php) {
+            changed.push(("php", php));
+        }
+        ui.add_space(8.0);
+        if series_choice(ui, "site-mysql", &t("MySQL series for this site"), &mysql_options, &mut mysql, &default_mysql)
+        {
+            changed.push(("mysql", mysql));
+        }
+    });
     for (package, value) in changed {
         app.choose_for_site(package, &value, name);
     }
@@ -328,7 +530,7 @@ fn php_page(app: &mut ZeezouApp, ui: &mut Ui, p: &Palette) {
             ui.horizontal(|ui| {
                 ui.vertical(|ui| {
                     let color = if current { p.note_text } else { p.text };
-                    ui.label(RichText::new(format!("PHP {option}")).size(20.0).color(color));
+                    ui.label(theme::bold(format!("PHP {option}")).size(20.0).color(color));
                     ui.label(RichText::new(if current { t("In use") } else { t("Installed") }).color(color));
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -362,27 +564,29 @@ fn packages_page(app: &mut ZeezouApp, ui: &mut Ui, p: &Palette) {
         if rows.is_empty() {
             continue;
         }
-        ui.add_space(10.0);
+        ui.add_space(14.0);
         ui.horizontal(|ui| {
-            ui.label(RichText::new(label).size(18.0).color(p.text));
+            heading(ui, p, label);
             ui.label(RichText::new(t(kind)).color(p.muted));
         });
-        for row in rows {
-            ui.horizontal(|ui| {
-                ui.set_min_height(44.0);
-                ui.label(RichText::new(&row.manifest.version).monospace().color(p.text));
+        ui.add_space(2.0);
+        list_box(ui, p, rows.len(), |ui, i| {
+            let row = rows[i];
+            ui.label(theme::bold(&row.manifest.version).size(16.0).color(p.text));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if row.installed {
-                    ui.label(RichText::new(t("Installed")).color(p.good));
+                    ui.label(theme::bold(t("Installed")).color(p.good));
+                    dot(ui, p.good);
                 } else {
-                    if row.update {
-                        ui.label(RichText::new(t("Update")).color(p.link));
-                    }
                     if ui.add_enabled(idle, plain(&t("Install"))).clicked() {
                         install = Some(row.manifest.clone());
                     }
+                    if row.update {
+                        ui.label(theme::bold(t("Update")).color(p.link));
+                    }
                 }
             });
-        }
+        });
     }
     if app.packages.is_empty() {
         note(
@@ -410,13 +614,13 @@ fn mail_page(app: &mut ZeezouApp, ui: &mut Ui, p: &Palette) {
     }
     let (url, running) = (o.mail_url.clone(), o.mail_running);
     if running {
-        ui.label(RichText::new(t("Mailpit is running.")).size(18.0).color(p.good));
+        ui.label(theme::bold(t("Mailpit is running.")).size(20.0).color(p.good));
         if ui.add(primary(&t("Open Mailpit"))).clicked() {
             open_link(ui, &url);
         }
         ui.label(RichText::new(&url).monospace().color(p.muted));
     } else {
-        ui.label(RichText::new(t("Mailpit is stopped.")).size(18.0).color(p.text));
+        ui.label(theme::bold(t("Mailpit is stopped.")).size(20.0).color(p.text));
         if ui.add_enabled(app.busy.is_none(), primary(&t("Start Mailpit"))).clicked() {
             app.service(ui.ctx(), "mailpit", true);
         }
@@ -443,12 +647,12 @@ fn backups_page(app: &mut ZeezouApp, ui: &mut Ui, p: &Palette) {
         app.backup(ui.ctx());
     }
     muted(ui, p, &t("Saves every database as a SQL file in the exports folder. Users and passwords are not saved."));
-    for (heading, dir) in [
+    for (heading_text, dir) in [
         ("Copies made before a MySQL version change", app.layout.backups()),
         ("Exported databases", app.layout.exports()),
     ] {
         ui.add_space(14.0);
-        ui.label(RichText::new(t(heading)).size(18.0).color(p.text));
+        heading(ui, p, &t(heading_text));
         let list = tree::entries(app, &dir);
         if list.is_empty() {
             muted(ui, p, &t("None yet."));
@@ -480,7 +684,7 @@ fn settings_page(app: &mut ZeezouApp, ui: &mut Ui, p: &Palette) {
     ui.with_layout(layout, |ui| {
         ui.spacing_mut().item_spacing = vec2(16.0, 16.0);
         card(ui, p, width, wide, |ui| {
-            ui.label(RichText::new(t("General")).size(19.0).color(p.text));
+            heading(ui, p, &t("General"));
             ui.label(t("Language"));
             let mut language = app.settings.app.language.clone();
             let language_before = language.clone();
@@ -537,7 +741,7 @@ fn settings_page(app: &mut ZeezouApp, ui: &mut Ui, p: &Palette) {
         });
 
         card(ui, p, width, wide, |ui| {
-            ui.label(RichText::new(t("Sites")).size(19.0).color(p.text));
+            heading(ui, p, &t("Sites"));
             ui.label(t("Web port"));
             ui.add(field(&mut app.port_text, 120.0));
             if small_button(ui, true, &t("Save port")) {
@@ -565,7 +769,7 @@ fn settings_page(app: &mut ZeezouApp, ui: &mut Ui, p: &Palette) {
         });
 
         card(ui, p, width, wide, |ui| {
-            ui.label(RichText::new(t("Files and updates")).size(19.0).color(p.text));
+            heading(ui, p, &t("Files and updates"));
             ui.label(t("Editor"));
         ui.add(field(&mut app.editor_text, 260.0));
         ui.label(RichText::new(t("Leave it empty to use the program that the system picks for each file. A full path or a name such as code works.")).size(13.0).color(p.muted));

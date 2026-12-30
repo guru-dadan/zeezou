@@ -5,14 +5,15 @@ use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
-use eframe::egui::{self, Align, Button, CentralPanel, Frame, Margin, Panel, RichText, ScrollArea, Stroke, Ui, vec2};
+use eframe::egui::{self, Align, Button, CentralPanel, Frame, Margin, Panel, RichText, ScrollArea, Ui, vec2};
 use zeezou_core::layout::{Layout, Settings};
-use zeezou_core::manifest::Manifest;
+use zeezou_core::manifest::{Manifest, series};
 use zeezou_core::selfupdate::Latest;
 use zeezou_core::services;
 use zeezou_core::sys;
 
-use crate::data::{self, CheckResult, Done, Job, Overview, PackageRow};
+use crate::data::{self, CheckResult, Done, Job, Overview, PackageRow, Status};
+use crate::glyph::Glyph;
 use crate::i18n::{self, t, tf};
 use crate::theme::{self, Palette};
 use crate::tray::{Command, Tray};
@@ -22,6 +23,8 @@ use crate::{tree, views, widgets};
 pub enum View {
     Home,
     Services,
+    /// One service, by its id such as `nginx` or `php-8.5`.
+    Service(String),
     Sites,
     Site(String),
     Packages,
@@ -63,6 +66,8 @@ pub struct ZeezouApp {
     pub busy: Option<String>,
     pub banner: Option<Banner>,
     pub tree_open: HashSet<PathBuf>,
+    /// The groups of the menu that are open.
+    pub menu_open: HashSet<String>,
     pub dir_cache: HashMap<PathBuf, Vec<tree::Entry>>,
     /// The file that the page shows, with the changes that are typed in it.
     pub file: tree::OpenFile,
@@ -120,6 +125,7 @@ impl ZeezouApp {
             busy: None,
             banner: None,
             tree_open,
+            menu_open: ["services", "sites"].iter().map(ToString::to_string).collect(),
             dir_cache: HashMap::new(),
             file: tree::OpenFile::default(),
             leaving: None,
@@ -462,19 +468,21 @@ impl ZeezouApp {
     fn crumbs(&self) -> Vec<(String, View)> {
         let root = &self.layout.root;
         let home = t("Computer");
+        let computer = View::Folder(root.clone());
         let one = |text: &str, view: View| vec![(text.to_string(), view)];
         match &self.view {
-            View::Home => one(&home, View::Home),
+            View::Home => one(&t("Dashboard"), View::Home),
             View::Services => one(&t("Services"), View::Services),
+            View::Service(id) => vec![(t("Services"), View::Services), (self.service_label(id), self.view.clone())],
             View::Sites => one(&t("Sites"), View::Sites),
             View::Site(name) => vec![(t("Sites"), View::Sites), (name.clone(), self.view.clone())],
             View::Packages => one(&t("Packages"), View::Packages),
             View::Mail => one(&t("Mail"), View::Mail),
             View::Backups => one(&t("Backups"), View::Backups),
             View::Settings => one(&t("Settings"), View::Settings),
-            View::Php => vec![(home, View::Home), (t("PHP versions"), View::Php)],
+            View::Php => vec![(home, computer), (t("PHP versions"), View::Php)],
             View::Folder(path) | View::File(path) => {
-                let mut crumbs = vec![(home, View::Home)];
+                let mut crumbs = vec![(home, computer)];
                 let mut walked = root.clone();
                 for part in path.strip_prefix(root).iter().flat_map(|r| r.components()) {
                     walked.push(part);
@@ -486,58 +494,46 @@ impl ZeezouApp {
         }
     }
 
-    fn header(&mut self, ui: &mut Ui, p: &Palette) {
-        Panel::top("header")
-            .frame(Frame::new().fill(p.header).inner_margin(Margin::symmetric(20, 10)))
-            .show_separator_line(false)
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    // A soft square behind the icon, because its own square has the color of the header.
-                    Frame::new().fill(p.header_soft).corner_radius(10).inner_margin(4).show(ui, |ui| {
-                        ui.add(egui::Image::new((self.logo.id(), vec2(32.0, 32.0))));
-                    });
-                    ui.label(RichText::new("ZeeZou").size(23.0).color(theme::ON_HEADER));
-                    ui.add_space(8.0);
-                    Frame::new().fill(p.header_soft).corner_radius(8).inner_margin(Margin::symmetric(8, 0)).show(
-                        ui,
-                        |ui| {
-                            ui.set_min_height(theme::TARGET);
-                            ui.horizontal_centered(|ui| {
-                                for (i, (text, view)) in self.crumbs().into_iter().enumerate() {
-                                    if i > 0 {
-                                        ui.label(RichText::new("/").monospace().color(theme::ON_HEADER));
-                                    }
-                                    let label = RichText::new(text).monospace().color(theme::ON_HEADER);
-                                    if ui.add(Button::new(label).frame(false)).clicked() {
-                                        self.go(view);
-                                    }
-                                }
-                            });
-                        },
-                    );
-                    ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
-                        let idle = self.busy.is_none();
-                        let current = self.view == View::Settings;
-                        let settings = Button::new(RichText::new(t("Settings")).color(theme::ON_HEADER))
-                            .fill(if current { p.header_soft } else { egui::Color32::TRANSPARENT })
-                            .stroke(Stroke::new(1.5, theme::ON_HEADER))
-                            .min_size(vec2(0.0, theme::TARGET));
-                        if ui.add(settings).clicked() {
-                            self.go(View::Settings);
-                        }
-                        let stop = Button::new(RichText::new(t("Stop all")).color(theme::ON_HEADER))
-                            .fill(egui::Color32::TRANSPARENT)
-                            .stroke(Stroke::new(1.5, theme::ON_HEADER))
-                            .min_size(vec2(0.0, theme::TARGET));
-                        if ui.add_enabled(idle, stop).clicked() {
-                            self.stop(ui.ctx());
-                        }
-                        if ui.add_enabled(idle, views::primary(&t("Start all"))).clicked() {
-                            self.start(ui.ctx());
-                        }
-                    });
+    /// The name of a service for a menu or a path: PHP and MySQL say their series.
+    pub fn service_label(&self, id: &str) -> String {
+        match self.overview.services.iter().find(|s| s.id == id) {
+            Some(s) if s.name == "PHP" || s.name == "MySQL" => format!("{} {}", s.name, series(&s.version)),
+            Some(s) => s.name.clone(),
+            None => id.to_string(),
+        }
+    }
+
+    /// The top of the page: where the person is, and the buttons for all services.
+    fn topbar(&mut self, ui: &mut Ui, p: &Palette) {
+        Panel::top("topbar").frame(Frame::new().fill(p.page).inner_margin(Margin::symmetric(24, 8))).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.set_min_height(theme::TARGET);
+                let crumbs = self.crumbs();
+                let last = crumbs.len().saturating_sub(1);
+                for (i, (text, view)) in crumbs.into_iter().enumerate() {
+                    if i > 0 {
+                        ui.label(RichText::new("›").size(20.0).color(p.muted));
+                    }
+                    let label = if i == last {
+                        theme::bold(text).size(18.0).color(p.text)
+                    } else {
+                        RichText::new(text).size(16.0).color(p.muted)
+                    };
+                    if ui.add(Button::new(label).frame(false)).clicked() {
+                        self.go(view);
+                    }
+                }
+                ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
+                    let idle = self.busy.is_none();
+                    if ui.add_enabled(idle, Button::new(t("Stop all")).min_size(vec2(0.0, theme::TARGET))).clicked() {
+                        self.stop(ui.ctx());
+                    }
+                    if ui.add_enabled(idle, views::primary(&t("Start all"))).clicked() {
+                        self.start(ui.ctx());
+                    }
                 });
             });
+        });
     }
 
     fn footer(&mut self, ui: &mut Ui, p: &Palette) {
@@ -582,29 +578,101 @@ impl ZeezouApp {
         }
     }
 
-    fn sidebar(&mut self, ui: &mut Ui, p: &Palette) {
+    /// A group of the menu: a row that opens and closes, and that goes to the page of the group.
+    fn group_row(&mut self, ui: &mut Ui, sp: &Palette, key: &str, text: &str, glyph: Glyph, view: View) -> bool {
+        let open = self.menu_open.contains(key);
+        let selected = self.view == view;
+        let size = vec2(ui.available_width(), 42.0);
+        if widgets::row_ex(ui, sp, text, selected, size, Some(glyph), None, Some(open), 0.0).clicked() {
+            if selected && open {
+                self.menu_open.remove(key);
+            } else {
+                self.menu_open.insert(key.to_string());
+                self.go(view);
+            }
+        }
+        self.menu_open.contains(key)
+    }
+
+    /// The menu of the side panel: pages, with the services and the sites as sub menus.
+    fn menu(&mut self, ui: &mut Ui, sp: &Palette) {
+        let big = vec2(ui.available_width(), 42.0);
+        if widgets::row(ui, sp, &t("Dashboard"), self.view == View::Home, big, Some(Glyph::Home), None).clicked() {
+            self.go(View::Home);
+        }
+        if self.group_row(ui, sp, "services", &t("Services"), Glyph::Services, View::Services) {
+            let mut list: Vec<_> =
+                self.overview.services.iter().map(|s| (s.id.clone(), s.name.clone(), s.status)).collect();
+            list.sort_by_key(|s| views::service_rank(&s.1));
+            let idle = self.busy.is_none();
+            for (id, _, status) in list {
+                let dot = match status {
+                    Status::Running => sp.good,
+                    Status::Stopped => sp.muted,
+                    Status::Down => sp.bad,
+                };
+                let running = status != Status::Stopped;
+                let label = self.service_label(&id);
+                let selected = self.view == View::Service(id.clone());
+                let (row, toggled) = widgets::service_row(ui, sp, &label, selected, dot, running, idle);
+                if toggled {
+                    self.service(ui.ctx(), &id, !running);
+                } else if row.clicked() {
+                    self.go(View::Service(id));
+                }
+            }
+        }
+        if self.group_row(ui, sp, "sites", &t("Sites"), Glyph::Sites, View::Sites) {
+            let names: Vec<String> = self.overview.sites.iter().map(|s| s.name.clone()).collect();
+            for name in names {
+                let selected = self.view == View::Site(name.clone());
+                let size = vec2(ui.available_width(), 36.0);
+                if widgets::row_ex(ui, sp, &name, selected, size, None, None, None, 42.0).clicked() {
+                    self.go(View::Site(name));
+                }
+            }
+        }
+        for (text, view, glyph) in [
+            ("Packages", View::Packages, Glyph::Packages),
+            ("Mail", View::Mail, Glyph::Mail),
+            ("Backups", View::Backups, Glyph::Backups),
+        ] {
+            if widgets::row(ui, sp, &t(text), self.view == view, big, Some(glyph), None).clicked() {
+                self.go(view);
+            }
+        }
+        ui.add_space(12.0);
+        ui.label(RichText::new(t("Files").to_uppercase()).size(12.5).color(sp.muted))
+            .on_hover_text(t("The folder of ZeeZou"));
+        ui.add_space(2.0);
+        tree::show(self, ui, sp);
+    }
+
+    /// The dark panel on the left: the name, the menu with its sub menus, the folder, and Settings.
+    fn sidebar(&mut self, ui: &mut Ui) {
+        let sp = &theme::DARK;
         Panel::left("sidebar")
-            .default_size(300.0)
-            .size_range(220.0..=520.0)
-            .frame(Frame::new().fill(p.sidebar).inner_margin(8))
+            .default_size(290.0)
+            .size_range(250.0..=460.0)
+            .frame(Frame::new().fill(theme::SIDE_BG).inner_margin(Margin::symmetric(10, 14)))
+            .show_separator_line(false)
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 2.0;
-                for (text, view) in [
-                    ("Services", View::Services),
-                    ("Sites", View::Sites),
-                    ("Packages", View::Packages),
-                    ("Mail", View::Mail),
-                    ("Backups", View::Backups),
-                ] {
-                    if widgets::row(ui, p, &t(text), self.view == view, vec2(ui.available_width(), 38.0), None)
-                        .clicked()
-                    {
-                        self.go(view);
-                    }
-                }
+                ui.horizontal(|ui| {
+                    ui.add_space(6.0);
+                    ui.add(egui::Image::new((self.logo.id(), vec2(36.0, 36.0))));
+                    ui.label(theme::bold("ZeeZou").size(24.0).color(theme::ON_HEADER));
+                });
+                ui.add_space(12.0);
+                let height = (ui.available_height() - 54.0).max(120.0);
+                ScrollArea::vertical().max_height(height).auto_shrink([false, false]).show(ui, |ui| self.menu(ui, sp));
                 ui.add_space(6.0);
-                ui.separator();
-                ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| tree::show(self, ui, p));
+                let size = vec2(ui.available_width(), 42.0);
+                if widgets::row(ui, sp, &t("Settings"), self.view == View::Settings, size, Some(Glyph::Settings), None)
+                    .clicked()
+                {
+                    self.go(View::Settings);
+                }
             });
     }
 }
@@ -635,9 +703,10 @@ impl eframe::App for ZeezouApp {
         }
         ui.ctx().request_repaint_after(Duration::from_millis(1500));
         let p = theme::palette(ui);
-        self.header(ui, p);
+        // The side panel is first, so that it has the whole height of the window.
+        self.sidebar(ui);
+        self.topbar(ui, p);
         self.footer(ui, p);
-        self.sidebar(ui, p);
         CentralPanel::default().frame(Frame::new().fill(p.page).inner_margin(Margin::symmetric(32, 24))).show(
             ui,
             |ui| {
