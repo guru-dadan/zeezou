@@ -294,6 +294,7 @@ pub fn file_page(app: &mut ZeezouApp, ui: &mut Ui, p: &Palette, path: &Path) {
                 let rows = ((height - 28.0) / ui.text_style_height(&TextStyle::Monospace)).max(6.0) as usize;
                 ui.add(
                     TextEdit::multiline(&mut app.file.text)
+                        .id_salt("file-editor")
                         .code_editor()
                         .text_color(p.code_text)
                         .frame(egui::Frame::new())

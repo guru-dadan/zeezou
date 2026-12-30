@@ -146,6 +146,14 @@ Versions start at 0.0.1. A release is built by hand from GitHub Actions, and a v
 
 To upgrade, run `zez stop`, then either run the newer setup, or unzip the update file over your ZeeZou folder and replace the files. Your sites, databases, downloaded programs, and settings are kept. The files are not signed yet, so Windows SmartScreen may show a warning. Each release also lists a SHA-256 checksum for every file. See [docs/releasing.md](docs/releasing.md).
 
+## Opening ZeeZou the first time
+
+The files are not signed yet, because a code-signing certificate costs money and ZeeZou is free. Each system may warn you about that. The warning is about who made the file, not about what is in it. You can check the file yourself: each release has `SHA256SUMS.txt` with the checksum of every file.
+
+- **Windows.** SmartScreen may show "Windows protected your PC". Choose **More info**, then **Run anyway**. If your antivirus program holds a new file for a few seconds, wait for it.
+- **Linux.** Unpack the `.tar.gz` and start `zeezou`. If it does not start, make it runnable with `chmod +x zeezou zez`.
+- **macOS.** The system may say that it cannot check the app. Open **System Settings**, then **Privacy & Security**, and choose **Open Anyway** next to the message about ZeeZou. This has not been tried on a Mac yet.
+
 ## Can I use it in production?
 
 ZeeZou is designed and documented for local development. Its defaults favor convenience: services listen only on your own computer, and error messages are shown in full.

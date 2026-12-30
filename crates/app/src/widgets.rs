@@ -62,9 +62,25 @@ pub fn row_ex(
         if selected {
             font.family = theme::bold_family();
         }
-        let indent = indent_extra + if icon.is_some() { 38.0 } else { 12.0 };
+        let accent = icon.and_then(Glyph::accent);
+        let indent = indent_extra
+            + if accent.is_some() {
+                54.0
+            } else if icon.is_some() {
+                38.0
+            } else {
+                12.0
+            };
         if let Some(icon) = icon {
-            glyph::paint(painter, rect.left_center() + vec2(indent_extra + 21.0, 0.0), icon, p.text);
+            if let Some(color) = accent {
+                // A rounded square in the color of the page, with the picture in white.
+                let square =
+                    Rect::from_center_size(rect.left_center() + vec2(indent_extra + 28.0, 0.0), vec2(30.0, 30.0));
+                painter.rect_filled(square, 9, color);
+                glyph::paint(painter, square.center(), icon, Color32::WHITE);
+            } else {
+                glyph::paint(painter, rect.left_center() + vec2(indent_extra + 21.0, 0.0), icon, p.text);
+            }
         }
         let tag_width = tag.map_or(0.0, |(t, _)| {
             painter.layout_no_wrap(t.to_string(), egui::FontId::proportional(13.0), Color32::WHITE).size().x + 8.0
@@ -147,16 +163,19 @@ pub fn tile(ui: &mut Ui, letter: &str, color: Color32, side: f32) {
 
 /// A row of the menu for one service: a dot, its name, and a small switch. It returns the row, and whether the
 /// switch was clicked.
+#[allow(clippy::too_many_arguments)]
 pub fn service_row(
     ui: &mut Ui,
     p: &Palette,
+    name_key: &str,
     name: &str,
     selected: bool,
     dot: Color32,
     on: bool,
     enabled: bool,
 ) -> (Response, bool) {
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 38.0), Sense::click());
+    let letter = name.chars().next().map_or_else(String::new, |c| c.to_uppercase().to_string());
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 42.0), Sense::click());
     // The switch sits on top of the row, so a click on it is not a click on the row.
     let switch_rect = Rect::from_center_size(rect.right_center() - vec2(32.0, 0.0), vec2(40.0, 24.0));
     let toggle = ui.interact(switch_rect, response.id.with("switch"), Sense::click());
@@ -179,14 +198,78 @@ pub fn service_row(
         if response.has_focus() {
             painter.rect_stroke(rect, 8, Stroke::new(3.0, p.link), StrokeKind::Inside);
         }
-        painter.circle_filled(rect.left_center() + vec2(38.0, 0.0), 4.5, dot);
+        let square = Rect::from_center_size(rect.left_center() + vec2(42.0, 0.0), vec2(28.0, 28.0));
+        painter.rect_filled(square, 8, theme::service_color(name_key));
+        painter.text(
+            square.center(),
+            Align2::CENTER_CENTER,
+            letter,
+            egui::FontId::new(15.0, theme::bold_family()),
+            Color32::WHITE,
+        );
+        // The state is a dot on the corner of the square, with a ring in the color of the panel.
+        let corner = square.right_bottom() - vec2(1.0, 1.0);
+        painter.circle_filled(corner, 6.5, theme::SIDE_BG);
+        painter.circle_filled(corner, 4.5, dot);
         let mut font = egui::TextStyle::Body.resolve(ui.style());
         if selected {
             font.family = theme::bold_family();
         }
-        painter.text(rect.left_center() + vec2(54.0, 0.0), Align2::LEFT_CENTER, name, font, p.text);
+        painter.text(rect.left_center() + vec2(66.0, 0.0), Align2::LEFT_CENTER, name, font, p.text);
         paint_switch(painter, switch_rect, on, enabled, toggle.has_focus());
     }
     let clicked = toggle.clicked() && enabled;
     (response.on_hover_cursor(CursorIcon::PointingHand), clicked)
+}
+
+/// A row of the menu for one site: a square with its first letter, and its name.
+pub fn site_row(ui: &mut Ui, p: &Palette, name: &str, selected: bool) -> Response {
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::click());
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, name));
+    if ui.is_rect_visible(rect) {
+        let fill = if selected {
+            p.selected
+        } else if response.hovered() {
+            p.hover
+        } else {
+            Color32::TRANSPARENT
+        };
+        let painter = ui.painter();
+        painter.rect_filled(rect, 8, fill);
+        if selected {
+            let bar = Rect::from_min_size(rect.left_top() + vec2(0.0, 7.0), vec2(3.0, rect.height() - 14.0));
+            painter.rect_filled(bar, 2, theme::AMBER);
+        }
+        if response.has_focus() {
+            painter.rect_stroke(rect, 8, Stroke::new(3.0, p.link), StrokeKind::Inside);
+        }
+        // The color comes from the name, so that a site keeps its color.
+        let colors = [
+            (0x0E, 0x7C, 0x86),
+            (0x3A, 0x66, 0xD8),
+            (0x6A, 0x4F, 0xC1),
+            (0xB5, 0x52, 0x0C),
+            (0xB8, 0x32, 0x80),
+            (0x0B, 0x7A, 0x3B),
+        ];
+        let (r, g, b) =
+            colors[name.bytes().fold(0usize, |sum, byte| sum.wrapping_add(usize::from(byte))) % colors.len()];
+        let square = Rect::from_center_size(rect.left_center() + vec2(42.0, 0.0), vec2(26.0, 26.0));
+        painter.rect_filled(square, 8, Color32::from_rgb(r, g, b));
+        let letter = name.chars().next().map_or_else(String::new, |c| c.to_uppercase().to_string());
+        painter.text(
+            square.center(),
+            Align2::CENTER_CENTER,
+            letter,
+            egui::FontId::new(14.0, theme::bold_family()),
+            Color32::WHITE,
+        );
+        let mut font = egui::TextStyle::Body.resolve(ui.style());
+        if selected {
+            font.family = theme::bold_family();
+        }
+        let galley = painter.layout_no_wrap(name.to_string(), font, p.text);
+        painter.galley(rect.left_center() + vec2(66.0, -galley.size().y / 2.0), galley, p.text);
+    }
+    response.on_hover_cursor(CursorIcon::PointingHand)
 }

@@ -17,6 +17,24 @@ pub enum Glyph {
     Settings,
 }
 
+impl Glyph {
+    /// The color of the square behind a picture of the menu. White lines on it have enough contrast.
+    /// A folder and a file have no square.
+    pub fn accent(self) -> Option<Color32> {
+        let rgb = |r, g, b| Some(Color32::from_rgb(r, g, b));
+        match self {
+            Glyph::Home => rgb(0x3A, 0x66, 0xD8),
+            Glyph::Services => rgb(0x0B, 0x7A, 0x3B),
+            Glyph::Sites => rgb(0x0E, 0x7C, 0x86),
+            Glyph::Packages => rgb(0x6A, 0x4F, 0xC1),
+            Glyph::Mail => rgb(0xB5, 0x52, 0x0C),
+            Glyph::Backups => rgb(0xB8, 0x32, 0x80),
+            Glyph::Settings => rgb(0x55, 0x60, 0x7F),
+            Glyph::Folder | Glyph::File => None,
+        }
+    }
+}
+
 /// Draws a picture with its box centered on `center`. `line` is the color of the lines, which is also
 /// the color of text next to it.
 pub fn paint(painter: &Painter, center: Pos2, glyph: Glyph, line: Color32) {

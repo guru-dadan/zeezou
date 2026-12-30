@@ -305,7 +305,8 @@ impl ZeezouApp {
     pub fn quit_asking(&mut self, ctx: &egui::Context) {
         if self.file.dirty() {
             self.leaving = Some(Leave::Close);
-            // The question is in the window, so the window must be seen.
+            // The question is in the window, so the window must be seen and drawn again now.
+            ctx.request_repaint();
             self.show_window(ctx);
         } else {
             self.quit(ctx);
@@ -582,7 +583,7 @@ impl ZeezouApp {
     fn group_row(&mut self, ui: &mut Ui, sp: &Palette, key: &str, text: &str, glyph: Glyph, view: View) -> bool {
         let open = self.menu_open.contains(key);
         let selected = self.view == view;
-        let size = vec2(ui.available_width(), 42.0);
+        let size = vec2(ui.available_width(), 46.0);
         if widgets::row_ex(ui, sp, text, selected, size, Some(glyph), None, Some(open), 0.0).clicked() {
             if selected && open {
                 self.menu_open.remove(key);
@@ -596,7 +597,7 @@ impl ZeezouApp {
 
     /// The menu of the side panel: pages, with the services and the sites as sub menus.
     fn menu(&mut self, ui: &mut Ui, sp: &Palette) {
-        let big = vec2(ui.available_width(), 42.0);
+        let big = vec2(ui.available_width(), 46.0);
         if widgets::row(ui, sp, &t("Dashboard"), self.view == View::Home, big, Some(Glyph::Home), None).clicked() {
             self.go(View::Home);
         }
@@ -605,7 +606,7 @@ impl ZeezouApp {
                 self.overview.services.iter().map(|s| (s.id.clone(), s.name.clone(), s.status)).collect();
             list.sort_by_key(|s| views::service_rank(&s.1));
             let idle = self.busy.is_none();
-            for (id, _, status) in list {
+            for (id, name, status) in list {
                 let dot = match status {
                     Status::Running => sp.good,
                     Status::Stopped => sp.muted,
@@ -614,7 +615,7 @@ impl ZeezouApp {
                 let running = status != Status::Stopped;
                 let label = self.service_label(&id);
                 let selected = self.view == View::Service(id.clone());
-                let (row, toggled) = widgets::service_row(ui, sp, &label, selected, dot, running, idle);
+                let (row, toggled) = widgets::service_row(ui, sp, &name, &label, selected, dot, running, idle);
                 if toggled {
                     self.service(ui.ctx(), &id, !running);
                 } else if row.clicked() {
@@ -626,8 +627,7 @@ impl ZeezouApp {
             let names: Vec<String> = self.overview.sites.iter().map(|s| s.name.clone()).collect();
             for name in names {
                 let selected = self.view == View::Site(name.clone());
-                let size = vec2(ui.available_width(), 36.0);
-                if widgets::row_ex(ui, sp, &name, selected, size, None, None, None, 42.0).clicked() {
+                if widgets::site_row(ui, sp, &name, selected).clicked() {
                     self.go(View::Site(name));
                 }
             }
@@ -667,7 +667,7 @@ impl ZeezouApp {
                 let height = (ui.available_height() - 54.0).max(120.0);
                 ScrollArea::vertical().max_height(height).auto_shrink([false, false]).show(ui, |ui| self.menu(ui, sp));
                 ui.add_space(6.0);
-                let size = vec2(ui.available_width(), 42.0);
+                let size = vec2(ui.available_width(), 46.0);
                 if widgets::row(ui, sp, &t("Settings"), self.view == View::Settings, size, Some(Glyph::Settings), None)
                     .clicked()
                 {

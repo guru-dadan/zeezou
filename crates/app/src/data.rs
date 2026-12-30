@@ -322,7 +322,7 @@ pub fn current_version() -> String {
 fn zez_exe() -> Result<PathBuf> {
     let exe = std::env::current_exe()?.with_file_name(sys::exe("zez"));
     if !exe.is_file() {
-        bail!("zez.exe was not found next to the app: {}", exe.display());
+        bail!("{} was not found next to the app: {}", sys::exe("zez"), exe.display());
     }
     Ok(exe)
 }

@@ -284,6 +284,10 @@ pub fn ports(base: &crate::layout::Ports, php_versions: usize, mysql_versions: u
 
 /// PHP and MySQL need the Visual C++ runtime, from Windows or from their own folder.
 pub fn check_runtime(plan: &Plan) -> Result<()> {
+    // Only Windows has this runtime. Without this line every start on Linux and macOS would say that DLLs are missing.
+    if !cfg!(windows) {
+        return Ok(());
+    }
     let system = PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into())).join("System32");
     let mut missing = Vec::new();
     let php = plan.php.iter().map(|app| ("PHP", app, app.dir.clone()));

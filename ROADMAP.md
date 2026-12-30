@@ -89,7 +89,7 @@ Sites:
 - [x] Tell the person when a newer version is released (asks github.com only when allowed)
 - [ ] Open at sign-in (the value in the real `Run` key is written, found, and removed correctly, and the key is restored exactly. Not yet seen: Windows opening the app after a real sign-out and sign-in)
 - [x] English and Indonesian
-- [ ] Code signing for Windows, or instructions for the SmartScreen warning
+- [x] Instructions for the SmartScreen warning, in the README (the files are still not signed)
 
 **Done when:** everything in v0.2 works without a terminal.
 

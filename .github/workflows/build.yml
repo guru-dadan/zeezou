@@ -85,4 +85,17 @@ jobs:
       - name: Test
         if: ${{ !matrix.target }}
         continue-on-error: ${{ !matrix.tests_must_pass }}
-        run: cargo test --locked --workspace
+        # The names of the tests that failed are written as a warning, so that they can be read
+        # without opening the log, which GitHub shows only to people who are signed in.
+        shell: bash
+        run: |
+          set +e
+          cargo test --locked --workspace 2>&1 | tee test.log
+          status=${PIPESTATUS[0]}
+          if [ "$status" -ne 0 ]; then
+            names=$(grep -E '^test .* FAILED$' test.log | sed -E 's/^test (.*) \.\.\. FAILED$/\1/' | tr '\n' ' ')
+            echo "::warning title=Tests that failed on ${{ matrix.name }}::$names"
+            panics=$(grep -A3 'panicked at' test.log | head -c 1200 | tr '\n' ' ')
+            echo "::warning title=First panics on ${{ matrix.name }}::$panics"
+          fi
+          exit $status

@@ -36,7 +36,7 @@ The app reads `https://github.com/guru-dadan/zeezou/releases.atom` and takes the
 - Only the `main` branch can be released.
 - The installer script keeps the same `AppId` forever. Changing it makes Windows treat a new setup as a different program, and the old one would stay installed.
 - Inno Setup comes with the `windows-latest` runner image. If a run says that it is missing, the image changed.
-- Nothing is code-signed yet, so Windows SmartScreen may warn about the setup and the programs.
+- Nothing is code-signed yet, so Windows SmartScreen may warn about the setup and the programs. The README tells people what to click ("Opening ZeeZou the first time").
 
 ## Packages for Linux and macOS
 
