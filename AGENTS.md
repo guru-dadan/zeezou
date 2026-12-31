@@ -30,6 +30,7 @@ These principles settle most arguments:
 | `crates/core/src/manifest.rs` | Package manifests and the version rules: `series`, `update_scope`, `version_key`. |
 | `crates/core/src/install.rs` | Download, verify SHA-256, extract. A ZIP or a `.tar.gz` is told apart by its first bytes. `targz.rs` is the small reader for `.tar.gz`: files and folders only, and it refuses links and paths that climb out. |
 | `crates/core/src/services.rs` | What is installed, `plan()` and `preview()`, port allocation, `create_site`, and the generated PHP and Nginx files. |
+| `crates/core/src/terminal.rs` | `zez terminal` and the "Open terminal" buttons: a PowerShell window with the programs of the versions in use on its PATH (only there), `PHPRC` and `MYSQL_HOME` for a `php.ini` and a root sign-in that belong to the terminal (in `config/cli/`), and `ZEZ_HOME`. A site uses its own PHP and MySQL. Windows only so far. |
 | `crates/core/src/mysql.rs` | One MySQL series: config, first start, backup, version record, shutdown. |
 | `crates/core/src/daemon.rs` | The background process, its state file, and how the programs talk to it. |
 | `crates/core/src/db.rs` | `zez db export` and `zez db import`. |

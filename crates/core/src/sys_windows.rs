@@ -26,7 +26,8 @@ use windows_sys::Win32::System::Registry::{
     RegCreateKeyExW, RegDeleteKeyW, RegDeleteValueW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW,
 };
 use windows_sys::Win32::System::Threading::{
-    CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW, CreateEventW, CreateMutexW, INFINITE, SetEvent, WaitForSingleObject,
+    CREATE_NEW_CONSOLE, CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW, CreateEventW, CreateMutexW, INFINITE, SetEvent,
+    WaitForSingleObject,
 };
 use windows_sys::Win32::System::Threading::{
     GetCurrentProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, QueryFullProcessImageNameW,
@@ -48,6 +49,11 @@ pub fn hide_window(command: &mut Command) -> &mut Command {
 /// The background process has no window and lives on after the program that started it ends.
 pub fn background(command: &mut Command) -> &mut Command {
     command.creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP)
+}
+
+/// A program with a console window of its own, such as a terminal for the person.
+pub fn new_console(command: &mut Command) -> &mut Command {
+    command.creation_flags(CREATE_NEW_CONSOLE)
 }
 
 /// A program that goes on after this one ends, in a group of its own.

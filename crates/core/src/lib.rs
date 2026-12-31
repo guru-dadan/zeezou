@@ -15,4 +15,5 @@ pub mod sys;
 #[path = "sys_windows.rs"]
 pub mod sys;
 mod targz;
+pub mod terminal;
 pub mod update;

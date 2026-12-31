@@ -7,7 +7,7 @@ use clap::{Parser, Subcommand};
 
 use zeezou_core::daemon::ServiceStatus;
 use zeezou_core::layout::Layout;
-use zeezou_core::{daemon, db, install, services, sys, update};
+use zeezou_core::{daemon, db, install, services, sys, terminal, update};
 
 #[derive(Parser)]
 #[command(name = "zez", version, about = "ZeeZou: your dev stack, unzipped and ready.")]
@@ -53,6 +53,14 @@ enum Command {
     Stop {
         /// Such as php, mysql-9.7, or nginx. Without a name, every service stops, and so does ZeeZou.
         services: Vec<String>,
+    },
+    /// Open a terminal with PHP, MySQL, and the other programs of ZeeZou on its PATH. Nothing else is changed.
+    Terminal {
+        /// Use the PHP and MySQL of this site, and start in its folder
+        site: Option<String>,
+        /// Only print what the terminal would use
+        #[arg(long)]
+        show: bool,
     },
     /// Show what is running
     Status,
@@ -108,6 +116,20 @@ fn run(command: Command) -> Result<()> {
             }
             if daemon::is_running(&layout) {
                 println!("Run zez stop, then zez start, to apply it.");
+            }
+        }
+        Command::Terminal { site, show } => {
+            if show {
+                let setup = terminal::setup(&layout, site.as_deref())?;
+                println!("Starts in {}", setup.dir.display());
+                for dir in &setup.path {
+                    println!("PATH   {}", dir.display());
+                }
+                for (name, value) in &setup.env {
+                    println!("{name}={}", value.display());
+                }
+            } else {
+                terminal::open(&layout, site.as_deref())?;
             }
         }
         Command::Update { packages, check } => update::update(&layout, &packages, check)?,

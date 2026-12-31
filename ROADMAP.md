@@ -89,6 +89,7 @@ Sites:
 - [x] Tell the person when a newer version is released (asks github.com only when allowed)
 - [ ] Open at sign-in (the value in the real `Run` key is written, found, and removed correctly, and the key is restored exactly. Not yet seen: Windows opening the app after a real sign-out and sign-in)
 - [x] phpMyAdmin as a package: served at `phpmyadmin.localhost` after a start, one server for each MySQL series, and an "Open phpMyAdmin" button on the MySQL page (installed, started, and signed in as root on Windows with a scratch folder; not yet on Linux or macOS, where PHP is not packaged)
+- [x] Terminal that knows ZeeZou: "Open terminal" in the app and `zez terminal [site]`. PATH, `php.ini`, and the MySQL sign-in were checked on Windows by running what the terminal would run. A real person typing in the window was not tried
 - [x] English and Indonesian
 - [x] Instructions for the SmartScreen warning, in the README (the files are still not signed)
 

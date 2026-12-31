@@ -511,6 +511,10 @@ fn site_page(app: &mut ZeezouApp, ui: &mut Ui, p: &Palette, name: &str) {
         open_link(ui, url);
     }
     ui.add_space(8.0);
+    if ui.add(plain(&t("Open terminal here"))).clicked() {
+        app.open_terminal(Some(name));
+    }
+    ui.add_space(8.0);
     let choice = app.settings.sites.get(name);
     let mut php = choice.and_then(|c| c.php.clone()).unwrap_or_else(|| "default".into());
     let mut mysql = choice.and_then(|c| c.mysql.clone()).unwrap_or_else(|| "default".into());

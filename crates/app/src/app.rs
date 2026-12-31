@@ -247,6 +247,13 @@ impl ZeezouApp {
         }
     }
 
+    /// Opens a terminal with the programs of ZeeZou on its PATH, for a site or for the `www` folder.
+    pub fn open_terminal(&mut self, site: Option<&str>) {
+        if let Err(e) = zeezou_core::terminal::open(&self.layout, site) {
+            self.say(false, tf("Could not open the terminal: {}", &[&format!("{e:#}")]));
+        }
+    }
+
     /// Writes the file that the page shows. It returns whether it was saved.
     pub fn save_file(&mut self) -> bool {
         let View::File(path) = self.view.clone() else { return false };
@@ -531,6 +538,9 @@ impl ZeezouApp {
                     }
                     if ui.add_enabled(idle, views::primary(&t("Start all"))).clicked() {
                         self.start(ui.ctx());
+                    }
+                    if ui.add(Button::new(t("Open terminal")).min_size(vec2(0.0, theme::TARGET))).clicked() {
+                        self.open_terminal(None);
                     }
                 });
             });
