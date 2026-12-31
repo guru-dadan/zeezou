@@ -395,7 +395,39 @@ fn service_page(app: &mut ZeezouApp, ui: &mut Ui, p: &Palette, id: &str) {
                 open_link(ui, &url);
             }
         }
+        if (name == "MySQL" || name == "PostgreSQL") && running && app.overview.adminer {
+            // The address, the user, and the kind of database are filled in. Only the password is typed.
+            let query = if name == "MySQL" {
+                format!("server=127.0.0.1%3A{port}&username=root")
+            } else {
+                format!("pgsql=127.0.0.1%3A{port}&username=postgres")
+            };
+            let url = format!("http://adminer.localhost:{}/?{query}", app.overview.http_port);
+            if ui.add(primary(&t("Open Adminer"))).clicked() {
+                open_link(ui, &url);
+            }
+        }
     });
+    if name == "PostgreSQL" && app.overview.adminer {
+        ui.add_space(6.0);
+        muted(
+            ui,
+            p,
+            &t(
+                "Adminer asks for the password of the user postgres. It is the last part of the line in the file config/postgres-pgpass-<major>.conf. If you installed Adminer just now, stop and start the services once.",
+            ),
+        );
+    }
+    if name == "MySQL" && app.overview.adminer && !app.overview.phpmyadmin {
+        ui.add_space(6.0);
+        muted(
+            ui,
+            p,
+            &t(
+                "Adminer asks for the MySQL password. The root password is in the file config/mysql-client-<series>.ini. If you installed Adminer just now, stop and start the services once.",
+            ),
+        );
+    }
     if name == "MySQL" && app.overview.phpmyadmin {
         ui.add_space(6.0);
         muted(

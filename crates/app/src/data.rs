@@ -57,6 +57,8 @@ pub struct Overview {
     pub missing: Vec<String>,
     /// phpMyAdmin is installed. It is served at `phpmyadmin.localhost` after the next start.
     pub phpmyadmin: bool,
+    /// Adminer is installed. It is served at `adminer.localhost` after the next start.
+    pub adminer: bool,
 }
 
 impl Overview {
@@ -89,6 +91,7 @@ pub fn overview(layout: &Layout) -> Overview {
     };
     o.http_port = settings.ports.http;
     o.phpmyadmin = services::installed(layout, "phpmyadmin").is_ok_and(|found| !found.is_empty());
+    o.adminer = services::installed(layout, "adminer").is_ok_and(|found| !found.is_empty());
     if o.running {
         match daemon::read_state(layout) {
             Some(state) if state.phase == daemon::Phase::Running => {
@@ -193,13 +196,14 @@ pub struct PackageRow {
     pub update: bool,
 }
 
-pub const PACKAGE_NOTES: [(&str, &str, &str); 6] = [
+pub const PACKAGE_NOTES: [(&str, &str, &str); 7] = [
     ("nginx", "Nginx", "Web server"),
     ("php", "PHP", "Programming language"),
     ("mysql", "MySQL", "Database"),
     ("postgresql", "PostgreSQL", "Database"),
     ("mailpit", "Mailpit", "Email testing"),
     ("phpmyadmin", "phpMyAdmin", "Database manager"),
+    ("adminer", "Adminer", "Database manager"),
 ];
 
 /// Every package that the manifests offer, newest first.

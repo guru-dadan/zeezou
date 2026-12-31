@@ -27,6 +27,8 @@ pub struct Plan {
     pub postgres: Option<App>,
     /// Optional: phpMyAdmin, served at `phpmyadmin.localhost` when it is installed.
     pub phpmyadmin: Option<App>,
+    /// Optional: Adminer, served at `adminer.localhost` when it is installed. It speaks to MySQL and PostgreSQL.
+    pub adminer: Option<App>,
     /// Each PHP version in use once. The default version is first.
     pub php: Vec<App>,
     pub sites: Vec<Site>,
@@ -61,7 +63,7 @@ fn program(name: &str) -> Result<String> {
         "php" => Ok(sys::exe("php-cgi")),
         "nginx" => Ok(sys::exe("nginx")),
         "mailpit" => Ok(sys::exe("mailpit")),
-        "phpmyadmin" => Ok("index.php".to_string()),
+        "phpmyadmin" | "adminer" => Ok("index.php".to_string()),
         "postgresql" => Ok(format!("bin/{}", sys::exe("postgres"))),
         _ => bail!("unknown service '{name}'. Use mysql, php, nginx, or mailpit."),
     }
@@ -246,7 +248,8 @@ fn build_plan(layout: &Layout, create_demo: bool, lenient: bool) -> Result<Plan>
     let nginx = pick("nginx")?;
     let phpmyadmin = if installed(layout, "phpmyadmin")?.is_empty() { None } else { Some(pick("phpmyadmin")?) };
     let postgres = if installed(layout, "postgresql")?.is_empty() { None } else { Some(pick("postgresql")?) };
-    Ok(Plan { mysql, nginx, mailpit, postgres, phpmyadmin, php, sites, skipped, missing })
+    let adminer = if installed(layout, "adminer")?.is_empty() { None } else { Some(pick("adminer")?) };
+    Ok(Plan { mysql, nginx, mailpit, postgres, phpmyadmin, adminer, php, sites, skipped, missing })
 }
 
 /// `zez use name@version`, for everything or for one site. `default` removes the choice.
@@ -475,12 +478,14 @@ http {{
             mysql_version = plan.mysql[site.mysql].version,
         );
     }
-    if let Some(app) = &plan.phpmyadmin {
+    // The web tools for databases, each at its own name, served by the default PHP.
+    for (name, app) in [("phpmyadmin", &plan.phpmyadmin), ("adminer", &plan.adminer)] {
+        let Some(app) = app else { continue };
         conf += &format!(
             r#"
   server {{
     listen 127.0.0.1:{http};
-    server_name phpmyadmin.localhost;
+    server_name {name}.localhost;
     root "{root}";
     index index.php;
     location ~ \.php$ {{

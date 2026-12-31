@@ -15,6 +15,9 @@ pub struct Manifest {
     pub sha256: String,
     /// Tried in order. Every one must serve the same file.
     pub urls: Vec<String>,
+    /// For a download that is one file and not an archive: the name that it gets in the package folder.
+    #[serde(default)]
+    pub file: Option<String>,
 }
 
 impl Manifest {
@@ -29,6 +32,11 @@ impl Manifest {
         }
         if m.sha256.len() != 64 || !m.sha256.chars().all(|c| c.is_ascii_hexdigit()) {
             bail!("sha256 must be 64 hexadecimal characters");
+        }
+        if let Some(file) = &m.file
+            && !safe(file)
+        {
+            bail!("invalid file name");
         }
         if m.urls.is_empty() {
             bail!("at least one URL is required");
@@ -94,6 +102,19 @@ pub fn find(dir: &Path, spec: &str) -> Result<Manifest> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_single_file_package_names_the_file_and_it_cannot_climb_out() {
+        let text = |file: &str| {
+            format!(
+                "name = \"adminer\"\nversion = \"6.3.4\"\nos = \"windows\"\narch = \"x86_64\"\nsha256 = \"{}\"\nfile = \"{file}\"\nurls = [\"https://example.com/a.php\"]\n",
+                "a".repeat(64)
+            )
+        };
+        assert_eq!(Manifest::parse(&text("index.php")).unwrap().file.as_deref(), Some("index.php"));
+        assert!(Manifest::parse(&text("../index.php")).is_err());
+        assert!(Manifest::parse(&text("a/b.php")).is_err());
+    }
 
     #[test]
     fn version_prefix_stops_at_dots() {

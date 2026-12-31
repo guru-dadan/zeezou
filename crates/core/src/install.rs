@@ -33,10 +33,19 @@ pub fn install_manifest(layout: &Layout, m: &Manifest) -> Result<()> {
     if partial.exists() {
         fs::remove_dir_all(&partial)?;
     }
-    println!("Extracting...");
-    extract(&archive, &partial)?;
+    match &m.file {
+        // One file, such as adminer.php, is kept as it is.
+        Some(name) => {
+            fs::create_dir_all(&partial)?;
+            fs::rename(&archive, partial.join(name))?;
+        }
+        None => {
+            println!("Extracting...");
+            extract(&archive, &partial)?;
+        }
+    }
     fs::rename(&partial, &target)?;
-    fs::remove_file(&archive)?;
+    let _ = fs::remove_file(&archive);
     println!("Installed {} {}.", m.name, m.version);
     Ok(())
 }

@@ -176,6 +176,15 @@ const INDONESIAN: &[(&str, &str)] = &[
     ("Mailpit is running.", "Mailpit berjalan."),
     ("Open Mailpit", "Buka Mailpit"),
     ("Open phpMyAdmin", "Buka phpMyAdmin"),
+    ("Open Adminer", "Buka Adminer"),
+    (
+        "Adminer asks for the password of the user postgres. It is the last part of the line in the file config/postgres-pgpass-<major>.conf. If you installed Adminer just now, stop and start the services once.",
+        "Adminer meminta password pengguna postgres. Itu bagian terakhir dari baris di berkas config/postgres-pgpass-<major>.conf. Jika Adminer baru dipasang, hentikan lalu jalankan layanan sekali.",
+    ),
+    (
+        "Adminer asks for the MySQL password. The root password is in the file config/mysql-client-<series>.ini. If you installed Adminer just now, stop and start the services once.",
+        "Adminer meminta password MySQL. Password root ada di berkas config/mysql-client-<series>.ini. Jika Adminer baru dipasang, hentikan lalu jalankan layanan sekali.",
+    ),
     ("Database manager", "Pengelola database"),
     (
         "phpMyAdmin asks for a MySQL user. The root password is in the file config/mysql-client-<series>.ini. If you installed phpMyAdmin just now, stop and start the services once.",

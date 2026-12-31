@@ -1,0 +1,9 @@
+name = "adminer"
+version = "6.3.4"
+os = "windows"
+arch = "x86_64"
+sha256 = "8893dc5c58e0528bf9f580d311f3f1bdc1765b0614b54af77871daff93b7530e"
+file = "index.php"
+urls = [
+  "https://github.com/vrana/adminer/releases/download/v6.3.4/adminer-6.3.4-en.php",
+]
