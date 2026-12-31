@@ -55,7 +55,8 @@ pub fn series(version: &str) -> String {
 /// Which versions replace each other. MySQL and PHP update inside a series, such as `8.4`,
 /// because a new series is a different product with its own data. Mailpit updates inside a major version.
 pub fn update_scope(name: &str, version: &str) -> String {
-    let parts = if name == "mailpit" { 1 } else { 2 };
+    // PostgreSQL has a new data format with each major version, so a major version is its own series.
+    let parts = if matches!(name, "mailpit" | "postgresql") { 1 } else { 2 };
     version.split('.').take(parts).collect::<Vec<_>>().join(".")
 }
 

@@ -156,7 +156,7 @@ fn run(command: Command) -> Result<()> {
             print_sites(&state);
             for s in state.services.iter().filter(|s| !s.password_file.is_empty() && s.status == ServiceStatus::Running)
             {
-                println!("MySQL {} password: see {}", s.version, s.password_file);
+                println!("{} {} password: see {}", s.name, s.version, s.password_file);
             }
         }
         Command::Stop { services } => {
@@ -195,7 +195,7 @@ fn print_services(state: &daemon::State) {
             ServiceStatus::Running if listening.iter().any(|(port, _)| *port == s.port) => "running",
             ServiceStatus::Running => "NOT RUNNING",
         };
-        println!("{:<7} {:<10} port {:<5} {status:<12} {}", s.name, s.version, s.port, s.id);
+        println!("{:<10} {:<10} port {:<5} {status:<12} {}", s.name, s.version, s.port, s.id);
     }
 }
 

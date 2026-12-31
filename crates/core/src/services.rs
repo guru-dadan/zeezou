@@ -23,6 +23,8 @@ pub struct Plan {
     pub nginx: App,
     /// Optional: nothing catches mail when it is not installed.
     pub mailpit: Option<App>,
+    /// Optional: the PostgreSQL that runs. One major version runs at a time.
+    pub postgres: Option<App>,
     /// Optional: phpMyAdmin, served at `phpmyadmin.localhost` when it is installed.
     pub phpmyadmin: Option<App>,
     /// Each PHP version in use once. The default version is first.
@@ -50,6 +52,7 @@ pub struct Ports {
     pub mail: u16,
     pub php: Vec<u16>,
     pub mysql: Vec<u16>,
+    pub postgres: u16,
 }
 
 fn program(name: &str) -> Result<String> {
@@ -59,6 +62,7 @@ fn program(name: &str) -> Result<String> {
         "nginx" => Ok(sys::exe("nginx")),
         "mailpit" => Ok(sys::exe("mailpit")),
         "phpmyadmin" => Ok("index.php".to_string()),
+        "postgresql" => Ok(format!("bin/{}", sys::exe("postgres"))),
         _ => bail!("unknown service '{name}'. Use mysql, php, nginx, or mailpit."),
     }
 }
@@ -90,7 +94,11 @@ pub fn selected(layout: &Layout, name: &str, wanted: Option<&str>) -> Result<App
     let mut found = installed(layout, name)?;
     let versions: Vec<&str> = found.iter().map(|a| a.version.as_str()).collect();
     // So that installing a newer MySQL does not switch away from the databases in use.
-    let has_data = |v: &str| name == "mysql" && layout.mysql_data(&series(v)).is_dir();
+    let has_data = |v: &str| match name {
+        "mysql" => layout.mysql_data(&series(v)).is_dir(),
+        "postgresql" => layout.postgres_data(&crate::postgres::major(v)).is_dir(),
+        _ => false,
+    };
     let missing = || match wanted {
         Some(w) => format!("{name} {w} is not installed. Run: zez install {name}@{w}"),
         None => format!("{name} is not installed. Run: zez install {name}"),
@@ -237,7 +245,8 @@ fn build_plan(layout: &Layout, create_demo: bool, lenient: bool) -> Result<Plan>
     let mailpit = has_mailpit.then(|| pick("mailpit")).transpose()?;
     let nginx = pick("nginx")?;
     let phpmyadmin = if installed(layout, "phpmyadmin")?.is_empty() { None } else { Some(pick("phpmyadmin")?) };
-    Ok(Plan { mysql, nginx, mailpit, phpmyadmin, php, sites, skipped, missing })
+    let postgres = if installed(layout, "postgresql")?.is_empty() { None } else { Some(pick("postgresql")?) };
+    Ok(Plan { mysql, nginx, mailpit, postgres, phpmyadmin, php, sites, skipped, missing })
 }
 
 /// `zez use name@version`, for everything or for one site. `default` removes the choice.
@@ -280,12 +289,12 @@ pub fn use_version(layout: &Layout, name: &str, wanted: &str, site: Option<&str>
 /// Gives each PHP version and each extra MySQL series its own port, counting up from the ones in `zeezou.toml`.
 /// The default MySQL keeps the port of `zeezou.toml`.
 pub fn ports(base: &crate::layout::Ports, php_versions: usize, mysql_versions: usize) -> Result<Ports> {
-    let mut all = [base.http, base.php, base.mysql, base.smtp, base.mail];
+    let mut all = [base.http, base.php, base.mysql, base.smtp, base.mail, base.postgres];
     all.sort();
     if all.windows(2).any(|pair| pair[0] == pair[1]) {
         bail!("The ports in zeezou.toml must all be different.");
     }
-    let mut used = vec![base.http, base.mysql, base.smtp, base.mail];
+    let mut used = vec![base.http, base.mysql, base.smtp, base.mail, base.postgres];
     let mut take = |from: u16, count: usize, what: &str| -> Result<Vec<u16>> {
         let found: Vec<u16> = (from..=u16::MAX).filter(|port| !used.contains(port)).take(count).collect();
         if found.len() < count {
@@ -297,7 +306,7 @@ pub fn ports(base: &crate::layout::Ports, php_versions: usize, mysql_versions: u
     let php = take(base.php, php_versions, "PHP")?;
     let mut mysql = vec![base.mysql];
     mysql.extend(take(base.mysql.saturating_add(1), mysql_versions.saturating_sub(1), "MySQL")?);
-    Ok(Ports { http: base.http, smtp: base.smtp, mail: base.mail, php, mysql })
+    Ok(Ports { http: base.http, smtp: base.smtp, mail: base.mail, php, mysql, postgres: base.postgres })
 }
 
 /// PHP and MySQL need the Visual C++ runtime, from Windows or from their own folder.
@@ -348,6 +357,9 @@ pub fn check_ports(plan: &Plan, ports: &Ports) -> Result<()> {
     let listening = sys::listeners();
     let mut needed = vec![("Nginx".to_string(), ports.http)];
     needed.extend(plan.mysql.iter().zip(&ports.mysql).map(|(app, port)| (format!("MySQL {}", app.version), *port)));
+    if let Some(app) = &plan.postgres {
+        needed.push((format!("PostgreSQL {}", app.version), ports.postgres));
+    }
     if plan.mailpit.is_some() {
         needed.push(("Mailpit SMTP".into(), ports.smtp));
         needed.push(("Mailpit web page".into(), ports.mail));
@@ -366,6 +378,9 @@ pub fn check_ports(plan: &Plan, ports: &Ports) -> Result<()> {
     Ok(())
 }
 
+/// The biggest upload that Nginx and PHP accept. A local computer has no reason to stop a large file.
+const UPLOAD_LIMIT: &str = "2048M";
+
 pub fn php_ini(layout: &Layout, version: &str) -> PathBuf {
     layout.config().join(format!("php-{version}.ini"))
 }
@@ -374,13 +389,19 @@ pub fn php_ini(layout: &Layout, version: &str) -> PathBuf {
 pub fn php_ini_text(layout: &Layout, plan: &Plan, ports: &Ports, app: &App) -> Result<String> {
     let mut ini = String::from("; Generated by zez on every start. Changes are lost.\n[PHP]\n");
     ini += &format!("extension_dir=\"{}/ext\"\n", slashes(&app.dir));
-    for ext in ["curl", "fileinfo", "gd", "intl", "mbstring", "mysqli", "openssl", "pdo_mysql", "zip"] {
+    for ext in
+        ["curl", "fileinfo", "gd", "intl", "mbstring", "mysqli", "openssl", "pdo_mysql", "pdo_pgsql", "pgsql", "zip"]
+    {
         // PHP 7 names the GD library php_gd2.dll.
         let file = if ext == "gd" && version_key(&app.version) < vec![8] { "gd2" } else { ext };
         if app.dir.join("ext").join(format!("php_{file}.dll")).is_file() {
             ini += &format!("extension={file}\n");
         }
     }
+    // Big uploads, such as a SQL file for phpMyAdmin. Nginx accepts the same size.
+    ini += &format!(
+        "upload_max_filesize={UPLOAD_LIMIT}\npost_max_size={UPLOAD_LIMIT}\nmemory_limit=512M\nmax_execution_time=300\nmax_input_time=300\n"
+    );
     ini += &format!("display_errors=On\nlog_errors=On\nerror_log=\"{}\"\n", slashes(&layout.logs().join("php.log")));
     // PHP's mail() on Windows speaks SMTP, so point it at Mailpit.
     if plan.mailpit.is_some() {
@@ -413,6 +434,8 @@ http {{
   default_type application/octet-stream;
   access_log logs/access.log;
   server_names_hash_bucket_size 128;
+  client_max_body_size {UPLOAD_LIMIT};
+  fastcgi_read_timeout 300s;
 
   # Other host names are refused, so that a web page cannot reach the sites by DNS tricks.
   server {{

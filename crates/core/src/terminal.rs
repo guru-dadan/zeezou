@@ -62,6 +62,18 @@ pub fn setup(layout: &Layout, site: Option<&str>) -> Result<Setup> {
             env.push(("MYSQL_HOME".into(), home));
         }
     }
+    if let Some(app) = plan.postgres.as_ref().filter(|a| present(a)) {
+        let major = crate::postgres::major(&app.version);
+        path.push(app.dir.join("bin"));
+        let pass = crate::postgres::pgpass(layout, &major);
+        if pass.is_file() {
+            // psql signs in as postgres with the password in this file, so nothing is typed.
+            env.push(("PGPASSFILE".into(), pass));
+            env.push(("PGHOST".into(), PathBuf::from("127.0.0.1")));
+            env.push(("PGPORT".into(), PathBuf::from(ports.postgres.to_string())));
+            env.push(("PGUSER".into(), PathBuf::from("postgres")));
+        }
+    }
     for app in [Some(&plan.nginx), plan.mailpit.as_ref()].into_iter().flatten() {
         if present(app) {
             path.push(app.dir.clone());

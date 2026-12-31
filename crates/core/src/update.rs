@@ -13,7 +13,7 @@ use crate::layout::Layout;
 use crate::manifest::{self, Manifest, update_scope, version_key};
 use crate::services;
 
-pub const PACKAGES: [&str; 5] = ["php", "mysql", "nginx", "mailpit", "phpmyadmin"];
+pub const PACKAGES: [&str; 6] = ["php", "mysql", "nginx", "mailpit", "phpmyadmin", "postgresql"];
 
 /// A newer version than the one installed, inside the same series.
 #[derive(Clone)]

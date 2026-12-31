@@ -302,6 +302,7 @@ enum Kind {
     Php(usize),
     Nginx,
     Mailpit,
+    Postgres,
 }
 
 struct Running {
@@ -338,6 +339,15 @@ fn specs(plan: &Plan, ports: &Ports) -> Vec<Spec> {
         let id = format!("mysql-{}", series(&app.version));
         list.push(Spec { id, name: "MySQL", version: app.version.clone(), port: ports.mysql[i], kind: Kind::Mysql(i) });
     }
+    if let Some(app) = &plan.postgres {
+        list.push(Spec {
+            id: format!("postgres-{}", crate::postgres::major(&app.version)),
+            name: "PostgreSQL",
+            version: app.version.clone(),
+            port: ports.postgres,
+            kind: Kind::Postgres,
+        });
+    }
     if let Some(app) = &plan.mailpit {
         list.push(Spec {
             id: "mailpit".into(),
@@ -367,6 +377,9 @@ fn first_state(layout: &Layout, plan: &Plan, ports: &Ports, specs: &[Spec]) -> S
     for spec in specs {
         let password_file = match spec.kind {
             Kind::Mysql(_) => layout.mysql_client(&series(&spec.version)).display().to_string(),
+            Kind::Postgres => {
+                crate::postgres::pgpass(layout, &crate::postgres::major(&spec.version)).display().to_string()
+            }
             _ => String::new(),
         };
         state.services.push(ServiceState {
@@ -530,6 +543,7 @@ fn start_one(cx: &Cx, live: &mut Live, spec: &Spec) -> Result<()> {
     let started = match spec.kind {
         Kind::Mysql(index) => start_mysql(cx, live, spec, index),
         Kind::Mailpit => start_mailpit(cx, live, spec),
+        Kind::Postgres => start_postgres(cx, live, spec),
         Kind::Php(index) => start_php(cx, live, spec, index),
         Kind::Nginx => {
             let command = services::nginx_command(cx.layout, cx.plan);
@@ -568,6 +582,21 @@ fn start_mysql(cx: &Cx, live: &mut Live, spec: &Spec, index: usize) -> Result<()
     mysql::discard_init_file(cx.layout, app);
     ready?;
     mysql::finish(cx.layout, app)
+}
+
+fn start_postgres(cx: &Cx, live: &mut Live, spec: &Spec) -> Result<()> {
+    let Some(app) = &cx.plan.postgres else { bail!("PostgreSQL is not installed") };
+    let log = crate::postgres::log_name(&crate::postgres::major(&app.version));
+    let started = crate::postgres::start(cx.layout, app, spec.port)?;
+    live.running.push(Running {
+        id: spec.id.clone(),
+        name: "PostgreSQL".into(),
+        kind: spec.kind,
+        child: started.child,
+    });
+    let service = live.running.last_mut().context("PostgreSQL was not started")?;
+    wait_listening(cx.job, service, spec.port, &log)
+        .and_then(|()| crate::postgres::wait_ready(cx.layout, app, &mut service.child, spec.port))
 }
 
 fn start_mailpit(cx: &Cx, live: &mut Live, spec: &Spec) -> Result<()> {
@@ -619,16 +648,20 @@ fn stop_one(cx: &Cx, live: &mut Live, id: &str, port: u16) {
 
 /// Asks the service to finish its work. Anything left is ended.
 fn shut_down_one(cx: &Cx, service: &mut Running) {
-    let asked = match service.kind {
-        Kind::Nginx => {
-            services::nginx_command(cx.layout, cx.plan).args(["-s", "quit"]).status().is_ok_and(|s| s.success())
-        }
-        Kind::Mysql(index) => {
-            mysql::shutdown_command(cx.layout, &cx.plan.mysql[index]).status().is_ok_and(|s| s.success())
-        }
-        // Mailpit and php-cgi have no shutdown command, so they are simply ended.
-        Kind::Php(_) | Kind::Mailpit => false,
-    };
+    let asked =
+        match service.kind {
+            Kind::Nginx => {
+                services::nginx_command(cx.layout, cx.plan).args(["-s", "quit"]).status().is_ok_and(|s| s.success())
+            }
+            Kind::Mysql(index) => {
+                mysql::shutdown_command(cx.layout, &cx.plan.mysql[index]).status().is_ok_and(|s| s.success())
+            }
+            Kind::Postgres => cx.plan.postgres.as_ref().is_some_and(|app| {
+                crate::postgres::shutdown_command(cx.layout, app).status().is_ok_and(|s| s.success())
+            }),
+            // Mailpit and php-cgi have no shutdown command, so they are simply ended.
+            Kind::Php(_) | Kind::Mailpit => false,
+        };
     let deadline = Instant::now() + Duration::from_secs(if asked { 30 } else { 0 });
     while matches!(service.child.try_wait(), Ok(None)) && Instant::now() < deadline {
         sleep(Duration::from_millis(100));

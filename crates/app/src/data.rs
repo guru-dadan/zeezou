@@ -156,6 +156,14 @@ pub fn overview(layout: &Layout) -> Overview {
     for (app, port) in plan.mysql.iter().zip(&ports.mysql) {
         row(format!("mysql-{}", series(&app.version)), "MySQL", &app.version, *port);
     }
+    if let Some(app) = &plan.postgres {
+        row(
+            format!("postgres-{}", zeezou_core::postgres::major(&app.version)),
+            "PostgreSQL",
+            &app.version,
+            ports.postgres,
+        );
+    }
     if let Some(app) = &plan.mailpit {
         row("mailpit".into(), "Mailpit", &app.version, ports.mail);
     }
@@ -185,10 +193,11 @@ pub struct PackageRow {
     pub update: bool,
 }
 
-pub const PACKAGE_NOTES: [(&str, &str, &str); 5] = [
+pub const PACKAGE_NOTES: [(&str, &str, &str); 6] = [
     ("nginx", "Nginx", "Web server"),
     ("php", "PHP", "Programming language"),
     ("mysql", "MySQL", "Database"),
+    ("postgresql", "PostgreSQL", "Database"),
     ("mailpit", "Mailpit", "Email testing"),
     ("phpmyadmin", "phpMyAdmin", "Database manager"),
 ];

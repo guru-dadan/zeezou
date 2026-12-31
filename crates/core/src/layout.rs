@@ -21,11 +21,13 @@ pub struct Ports {
     pub smtp: u16,
     /// Mailpit's web page.
     pub mail: u16,
+    /// PostgreSQL, when it is installed.
+    pub postgres: u16,
 }
 
 impl Default for Ports {
     fn default() -> Self {
-        Ports { http: 8080, php: 9000, mysql: 3306, smtp: 1025, mail: 8025 }
+        Ports { http: 8080, php: 9000, mysql: 3306, smtp: 1025, mail: 8025, postgres: 5432 }
     }
 }
 
@@ -140,6 +142,11 @@ impl Layout {
     /// Which MySQL version last opened the data folder of a series.
     pub fn mysql_version_record(&self, series: &str) -> PathBuf {
         self.run().join(format!("mysql-{series}.version"))
+    }
+
+    /// Each PostgreSQL major version has its own data folder.
+    pub fn postgres_data(&self, major: &str) -> PathBuf {
+        self.data().join(format!("postgres-{major}"))
     }
 
     /// Copies of MySQL data, made before another version opens it.

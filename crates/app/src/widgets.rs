@@ -147,6 +147,14 @@ pub fn switch(ui: &mut Ui, on: bool, label: &str) -> Response {
     response.on_hover_cursor(CursorIcon::PointingHand)
 }
 
+/// The letters on the square of a program or a site: the first one, and "Pg" for PostgreSQL so that it is not PHP.
+pub fn letters(name: &str) -> String {
+    if name.starts_with("PostgreSQL") {
+        return "Pg".into();
+    }
+    name.chars().next().map_or_else(String::new, |c| c.to_uppercase().to_string())
+}
+
 /// A square with a letter in it, in the color of a program.
 pub fn tile(ui: &mut Ui, letter: &str, color: Color32, side: f32) {
     let (rect, _) = ui.allocate_exact_size(vec2(side, side), Sense::hover());
@@ -174,7 +182,7 @@ pub fn service_row(
     on: bool,
     enabled: bool,
 ) -> (Response, bool) {
-    let letter = name.chars().next().map_or_else(String::new, |c| c.to_uppercase().to_string());
+    let letter = letters(name);
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 42.0), Sense::click());
     // The switch sits on top of the row, so a click on it is not a click on the row.
     let switch_rect = Rect::from_center_size(rect.right_center() - vec2(32.0, 0.0), vec2(40.0, 24.0));
@@ -256,7 +264,7 @@ pub fn site_row(ui: &mut Ui, p: &Palette, name: &str, selected: bool) -> Respons
             colors[name.bytes().fold(0usize, |sum, byte| sum.wrapping_add(usize::from(byte))) % colors.len()];
         let square = Rect::from_center_size(rect.left_center() + vec2(42.0, 0.0), vec2(26.0, 26.0));
         painter.rect_filled(square, 8, Color32::from_rgb(r, g, b));
-        let letter = name.chars().next().map_or_else(String::new, |c| c.to_uppercase().to_string());
+        let letter = letters(name);
         painter.text(
             square.center(),
             Align2::CENTER_CENTER,

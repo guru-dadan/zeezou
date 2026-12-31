@@ -506,6 +506,9 @@ impl ZeezouApp {
     pub fn service_label(&self, id: &str) -> String {
         match self.overview.services.iter().find(|s| s.id == id) {
             Some(s) if s.name == "PHP" || s.name == "MySQL" => format!("{} {}", s.name, series(&s.version)),
+            Some(s) if s.name == "PostgreSQL" => {
+                format!("{} {}", s.name, zeezou_core::postgres::major(&s.version))
+            }
             Some(s) => s.name.clone(),
             None => id.to_string(),
         }

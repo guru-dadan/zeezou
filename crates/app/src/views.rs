@@ -204,7 +204,8 @@ pub fn service_rank(name: &str) -> usize {
         "nginx" => 0,
         "php" => 1,
         "mysql" => 2,
-        _ => 3,
+        "postgresql" => 3,
+        _ => 4,
     }
 }
 
@@ -238,12 +239,7 @@ fn service_card(app: &mut ZeezouApp, ui: &mut Ui, p: &Palette, row: &ServiceRow,
             // Its parts go top to bottom, whatever the layout of the row around the card.
             ui.vertical(|ui| {
                 ui.horizontal(|ui| {
-                    widgets::tile(
-                        ui,
-                        &name.chars().next().map_or_else(String::new, String::from),
-                        theme::service_color(name),
-                        48.0,
-                    );
+                    widgets::tile(ui, &widgets::letters(name), theme::service_color(name), 48.0);
                     ui.vertical(|ui| {
                         ui.spacing_mut().item_spacing.y = 2.0;
                         if ui.add(Button::new(theme::bold(name).size(19.0).color(p.text)).frame(false)).clicked() {
@@ -339,12 +335,7 @@ fn service_page(app: &mut ZeezouApp, ui: &mut Ui, p: &Palette, id: &str) {
     let (words, color) = status_look(p, status);
     let label = app.service_label(id);
     ui.horizontal(|ui| {
-        widgets::tile(
-            ui,
-            &name.chars().next().map_or_else(String::new, String::from),
-            theme::service_color(&name),
-            64.0,
-        );
+        widgets::tile(ui, &widgets::letters(&name), theme::service_color(&name), 64.0);
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
             ui.label(theme::bold(&label).size(28.0).color(p.text));
