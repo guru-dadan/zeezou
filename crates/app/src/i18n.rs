@@ -109,6 +109,10 @@ const INDONESIAN: &[(&str, &str)] = &[
     ("Open Packages", "Buka Paket"),
     ("The services are starting.", "Layanan sedang dijalankan."),
     ("The services cannot start yet: {}", "Layanan belum bisa dijalankan: {}"),
+    (
+        "The services cannot start yet: {} is not installed. Open Packages to install it.",
+        "Layanan belum bisa dijalankan: {} belum terpasang. Buka Packages untuk memasangnya.",
+    ),
     ("Name", "Nama"),
     ("Version", "Versi"),
     ("Port", "Port"),
@@ -171,6 +175,12 @@ const INDONESIAN: &[(&str, &str)] = &[
     ),
     ("Mailpit is running.", "Mailpit berjalan."),
     ("Open Mailpit", "Buka Mailpit"),
+    ("Open phpMyAdmin", "Buka phpMyAdmin"),
+    ("Database manager", "Pengelola database"),
+    (
+        "phpMyAdmin asks for a MySQL user. The root password is in the file config/mysql-client-<series>.ini. If you installed phpMyAdmin just now, stop and start the services once.",
+        "phpMyAdmin meminta pengguna MySQL. Password root ada di berkas config/mysql-client-<series>.ini. Jika phpMyAdmin baru dipasang, hentikan lalu jalankan layanan sekali.",
+    ),
     ("Mailpit is stopped.", "Mailpit berhenti."),
     ("Start Mailpit", "Jalankan Mailpit"),
     (

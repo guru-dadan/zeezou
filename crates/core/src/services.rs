@@ -23,11 +23,15 @@ pub struct Plan {
     pub nginx: App,
     /// Optional: nothing catches mail when it is not installed.
     pub mailpit: Option<App>,
+    /// Optional: phpMyAdmin, served at `phpmyadmin.localhost` when it is installed.
+    pub phpmyadmin: Option<App>,
     /// Each PHP version in use once. The default version is first.
     pub php: Vec<App>,
     pub sites: Vec<Site>,
     /// Folders in `www/` that cannot be served because of their names.
     pub skipped: Vec<String>,
+    /// Programs that are not installed. Only a `preview` can have any: a `plan` fails instead.
+    pub missing: Vec<String>,
 }
 
 pub struct Site {
@@ -54,6 +58,7 @@ fn program(name: &str) -> Result<String> {
         "php" => Ok(sys::exe("php-cgi")),
         "nginx" => Ok(sys::exe("nginx")),
         "mailpit" => Ok(sys::exe("mailpit")),
+        "phpmyadmin" => Ok("index.php".to_string()),
         _ => bail!("unknown service '{name}'. Use mysql, php, nginx, or mailpit."),
     }
 }
@@ -166,17 +171,28 @@ fn add_by_series(list: &mut Vec<App>, app: App) -> Result<()> {
 
 /// What one start would run. Creates a demo site when there are no sites.
 pub fn plan(layout: &Layout) -> Result<Plan> {
-    build_plan(layout, true)
+    build_plan(layout, true, false)
 }
 
-/// Like `plan`, but creates nothing, for a screen that only looks.
+/// Like `plan`, but creates nothing and does not fail when PHP, Nginx, or MySQL is not installed,
+/// so that a screen can still show the sites. What is not installed is listed in `missing`.
 pub fn preview(layout: &Layout) -> Result<Plan> {
-    build_plan(layout, false)
+    build_plan(layout, false, true)
 }
 
-fn build_plan(layout: &Layout, create_demo: bool) -> Result<Plan> {
+fn build_plan(layout: &Layout, create_demo: bool, lenient: bool) -> Result<Plan> {
     let settings = layout.settings()?;
-    let pick = |name: &str| selected(layout, name, settings.versions.get(name).map(String::as_str));
+    let mut missing: Vec<String> = Vec::new();
+    let mut pick = |name: &str| -> Result<App> {
+        match selected(layout, name, settings.versions.get(name).map(String::as_str)) {
+            Ok(app) => Ok(app),
+            Err(_) if lenient => {
+                missing.push(name.to_string());
+                Ok(App { version: String::new(), dir: layout.apps().join(name) })
+            }
+            Err(e) => Err(e),
+        }
+    };
     let mut php = vec![pick("php")?];
     let mut mysql = vec![pick("mysql")?];
     let (names, skipped) = site_folders(layout, create_demo)?;
@@ -219,7 +235,9 @@ fn build_plan(layout: &Layout, create_demo: bool) -> Result<Plan> {
         .collect();
     let has_mailpit = settings.versions.contains_key("mailpit") || !installed(layout, "mailpit")?.is_empty();
     let mailpit = has_mailpit.then(|| pick("mailpit")).transpose()?;
-    Ok(Plan { mysql, nginx: pick("nginx")?, mailpit, php, sites, skipped })
+    let nginx = pick("nginx")?;
+    let phpmyadmin = if installed(layout, "phpmyadmin")?.is_empty() { None } else { Some(pick("phpmyadmin")?) };
+    Ok(Plan { mysql, nginx, mailpit, phpmyadmin, php, sites, skipped, missing })
 }
 
 /// `zez use name@version`, for everything or for one site. `default` removes the choice.
@@ -370,7 +388,14 @@ pub fn write_configs(layout: &Layout, plan: &Plan, ports: &Ports) -> Result<()> 
         if plan.mailpit.is_some() {
             ini += &format!("SMTP=127.0.0.1\nsmtp_port={}\nsendmail_from=php@zeezou.localhost\n", ports.smtp);
         }
+        // Without this, PHP keeps sessions in a folder that may not accept files, and phpMyAdmin cannot sign in.
+        let sessions = layout.temp().join("sessions");
+        fs::create_dir_all(&sessions)?;
+        ini += &format!("session.save_path=\"{}\"\n", slashes(&sessions));
         fs::write(php_ini(layout, &app.version), ini)?;
+    }
+    if let Some(app) = &plan.phpmyadmin {
+        write_phpmyadmin_config(layout, plan, ports, app)?;
     }
 
     let nginx = slashes(&plan.nginx.dir);
@@ -423,8 +448,69 @@ http {{
             mysql_version = plan.mysql[site.mysql].version,
         );
     }
+    if let Some(app) = &plan.phpmyadmin {
+        conf += &format!(
+            r#"
+  server {{
+    listen 127.0.0.1:{http};
+    server_name phpmyadmin.localhost;
+    root "{root}";
+    index index.php;
+    location ~ \.php$ {{
+      try_files $uri =404;
+      include "{nginx}/conf/fastcgi_params";
+      fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;
+      fastcgi_pass 127.0.0.1:{php_port};
+    }}
+    location ~ /\. {{ deny all; }}
+  }}
+"#,
+            http = ports.http,
+            root = slashes(&app.dir),
+            php_port = ports.php[0],
+        );
+    }
     conf += "}\n";
     fs::write(layout.config().join("nginx.conf"), conf)?;
+    Ok(())
+}
+
+/// Writes `config.inc.php` inside the phpMyAdmin folder, on every start, with one server for each MySQL series.
+/// The person signs in with a MySQL user. The root password is in `config/mysql-<series>.cnf`.
+fn write_phpmyadmin_config(layout: &Layout, plan: &Plan, ports: &Ports, app: &App) -> Result<()> {
+    let secret_file = layout.run().join("phpmyadmin.secret");
+    let secret = match fs::read_to_string(&secret_file) {
+        Ok(text) if text.trim().len() >= 32 => text.trim().to_string(),
+        _ => {
+            let mut bytes = [0u8; 16];
+            getrandom::fill(&mut bytes).map_err(|e| anyhow::anyhow!("cannot create a secret: {e}"))?;
+            let text: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+            fs::create_dir_all(layout.run())?;
+            fs::write(&secret_file, &text)?;
+            text
+        }
+    };
+    let tmp = layout.temp().join("phpmyadmin");
+    fs::create_dir_all(&tmp)?;
+    let mut text = format!(
+        "<?php\n// Generated by zez on every start. Changes are lost.\n\
+         $cfg['blowfish_secret'] = '{secret}';\n\
+         $cfg['TempDir'] = '{}';\n\
+         $cfg['VersionCheck'] = false;\n\
+         $cfg['AllowNoPassword'] = false;\n",
+        slashes(&tmp)
+    );
+    for (i, mysql) in plan.mysql.iter().enumerate() {
+        let n = i + 1;
+        text += &format!(
+            "$cfg['Servers'][{n}]['host'] = '127.0.0.1';\n\
+             $cfg['Servers'][{n}]['port'] = {};\n\
+             $cfg['Servers'][{n}]['auth_type'] = 'cookie';\n\
+             $cfg['Servers'][{n}]['verbose'] = 'MySQL {}';\n",
+            ports.mysql[i], mysql.version
+        );
+    }
+    fs::write(app.dir.join("config.inc.php"), text)?;
     Ok(())
 }
 
@@ -446,6 +532,20 @@ pub fn nginx_command(layout: &Layout, plan: &Plan) -> Command {
 mod tests {
     use super::{App, add_by_series, choose, clean_site_name, is_site_name, ports};
     use crate::layout::Ports;
+
+    #[test]
+    fn a_preview_lists_the_sites_even_when_nginx_is_not_installed() {
+        let dir = std::env::temp_dir().join(format!("zez-preview-missing-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("www/blog")).unwrap();
+        let layout = crate::layout::Layout { root: dir.clone() };
+        let plan = super::preview(&layout).unwrap();
+        assert_eq!(plan.sites.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["blog"]);
+        assert_eq!(plan.missing, ["php", "mysql", "nginx"]);
+        // A real start still refuses.
+        assert!(super::plan(&layout).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn site_names_are_host_names() {

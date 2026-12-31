@@ -88,6 +88,7 @@ Sites:
 - [x] Start the services when the app opens
 - [x] Tell the person when a newer version is released (asks github.com only when allowed)
 - [ ] Open at sign-in (the value in the real `Run` key is written, found, and removed correctly, and the key is restored exactly. Not yet seen: Windows opening the app after a real sign-out and sign-in)
+- [x] phpMyAdmin as a package: served at `phpmyadmin.localhost` after a start, one server for each MySQL series, and an "Open phpMyAdmin" button on the MySQL page (installed, started, and signed in as root on Windows with a scratch folder; not yet on Linux or macOS, where PHP is not packaged)
 - [x] English and Indonesian
 - [x] Instructions for the SmartScreen warning, in the README (the files are still not signed)
 
@@ -126,7 +127,7 @@ Sites:
 
 - [ ] Manifest format and folder layout frozen, with migrations for any later change
 - [ ] Automated tests on all three systems (they run in `build.yml`, and the last run on Linux and macOS failed in two tests that named Windows. They are fixed, and a green run is still to be seen)
-- [ ] In-app updates: built, and tried against a copy of GitHub on this computer (the unzip way, with the app coming back), but not yet against a real release
+- [x] In-app updates: tried against a real release on GitHub (a portable 0.0.3 copy found 0.0.5, downloaded and checked it, and came back as 0.0.5). Not yet tried: a copy that the setup installed, with services running
 - [ ] Complete documentation and contributor guide
 
 **Done when:** a v0.6 folder upgrades to v1.0 on all three systems without losing sites or data.
@@ -141,7 +142,7 @@ Built according to demand:
 | Cache | Valkey or Redis, Memcached |
 | Languages | Node.js, Python, Go |
 | Web servers | Caddy, FrankenPHP |
-| Tools | Cloudflare Tunnel, cron, Adminer or phpMyAdmin |
+| Tools | Cloudflare Tunnel, cron, Adminer |
 | Workflow | Service groups, project export and import |
 | AI | MCP server for checking services and logs |
 

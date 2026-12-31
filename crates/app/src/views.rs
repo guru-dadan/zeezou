@@ -290,6 +290,14 @@ fn services_page(app: &mut ZeezouApp, ui: &mut Ui, p: &Palette) {
         }
         return;
     }
+    if !o.missing.is_empty() {
+        let names = o.missing.join(", ");
+        note(ui, p, &tf("The services cannot start yet: {} is not installed. Open Packages to install it.", &[&names]));
+        if ui.add(plain(&t("Open Packages"))).clicked() {
+            app.go(View::Packages);
+        }
+    }
+    let o = &app.overview;
     let mut rows: Vec<ServiceRow> =
         o.services.iter().map(|s| (s.id.clone(), s.name.clone(), s.version.clone(), s.port, s.status)).collect();
     rows.sort_by_key(|r| service_rank(&r.1));
@@ -390,7 +398,23 @@ fn service_page(app: &mut ZeezouApp, ui: &mut Ui, p: &Palette, id: &str) {
             }
             _ => {}
         }
+        if name == "MySQL" && running && app.overview.phpmyadmin {
+            let url = format!("http://phpmyadmin.localhost:{}", app.overview.http_port);
+            if ui.add(primary(&t("Open phpMyAdmin"))).clicked() {
+                open_link(ui, &url);
+            }
+        }
     });
+    if name == "MySQL" && app.overview.phpmyadmin {
+        ui.add_space(6.0);
+        muted(
+            ui,
+            p,
+            &t(
+                "phpMyAdmin asks for a MySQL user. The root password is in the file config/mysql-client-<series>.ini. If you installed phpMyAdmin just now, stop and start the services once.",
+            ),
+        );
+    }
 }
 
 /// One site of the Sites page: its name, address, versions, and two buttons.

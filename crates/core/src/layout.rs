@@ -164,6 +164,9 @@ impl Layout {
     pub fn run(&self) -> PathBuf {
         self.root.join("data").join("zez")
     }
+    pub fn temp(&self) -> PathBuf {
+        self.root.join("temp")
+    }
     pub fn logs(&self) -> PathBuf {
         self.root.join("logs")
     }

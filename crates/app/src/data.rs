@@ -53,6 +53,10 @@ pub struct Overview {
     pub http_port: u16,
     /// Why nothing can start, in words for the person.
     pub problem: Option<String>,
+    /// Programs that are not installed (`php`, `nginx`, `mysql`). The sites are still listed.
+    pub missing: Vec<String>,
+    /// phpMyAdmin is installed. It is served at `phpmyadmin.localhost` after the next start.
+    pub phpmyadmin: bool,
 }
 
 impl Overview {
@@ -84,6 +88,7 @@ pub fn overview(layout: &Layout) -> Overview {
         }
     };
     o.http_port = settings.ports.http;
+    o.phpmyadmin = services::installed(layout, "phpmyadmin").is_ok_and(|found| !found.is_empty());
     if o.running {
         match daemon::read_state(layout) {
             Some(state) if state.phase == daemon::Phase::Running => {
@@ -140,7 +145,11 @@ pub fn overview(layout: &Layout) -> Overview {
             return o;
         }
     };
+    o.missing = plan.missing.clone();
     let mut row = |id: String, name: &str, version: &str, port: u16| {
+        if version.is_empty() {
+            return; // not installed: no card for it
+        }
         let (name, version) = (name.into(), version.into());
         o.services.push(ServiceRow { id, name, version, port, status: Status::Stopped });
     };
@@ -176,11 +185,12 @@ pub struct PackageRow {
     pub update: bool,
 }
 
-pub const PACKAGE_NOTES: [(&str, &str, &str); 4] = [
+pub const PACKAGE_NOTES: [(&str, &str, &str); 5] = [
     ("nginx", "Nginx", "Web server"),
     ("php", "PHP", "Programming language"),
     ("mysql", "MySQL", "Database"),
     ("mailpit", "Mailpit", "Email testing"),
+    ("phpmyadmin", "phpMyAdmin", "Database manager"),
 ];
 
 /// Every package that the manifests offer, newest first.

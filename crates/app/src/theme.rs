@@ -45,6 +45,7 @@ pub fn service_color(name: &str) -> Color32 {
         "php" => rgb(0x5B5FA3),
         "mysql" => rgb(0x00657F),
         "mailpit" => rgb(0xB5520C),
+        "phpmyadmin" => rgb(0x9A5B00),
         _ => rgb(0x55607F),
     }
 }

@@ -692,7 +692,11 @@ impl eframe::App for ZeezouApp {
         // With the setting on, opening the app starts the services, once.
         if !self.auto_started {
             self.auto_started = true;
-            if self.settings.app.auto_start && !self.overview.running && self.overview.problem.is_none() {
+            if self.settings.app.auto_start
+                && !self.overview.running
+                && self.overview.problem.is_none()
+                && self.overview.missing.is_empty()
+            {
                 self.start(ui.ctx());
             }
         }

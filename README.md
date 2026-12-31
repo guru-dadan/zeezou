@@ -98,6 +98,8 @@ Every folder in `www/` is a site, and each can use its own PHP version:
 
 Folder names may use `a-z`, `0-9`, and `-`. If a site has a `public/index.php`, only `public/` is served. Use `php@default` to remove a choice. Changes apply after `zez stop` and `zez start`.
 
+phpMyAdmin is optional too. Install it in Packages, start the services, and open it from the MySQL page, or at `http://phpmyadmin.localhost:8080`. Sign in as `root` with the password in `config/mysql-client-<series>.ini`.
+
 Email is caught by Mailpit, which is optional. Read it at `http://127.0.0.1:8025`, or `http://localhost:8025`. Other host names are refused. PHP's `mail()` is routed there automatically. Frameworks that speak SMTP themselves, such as Laravel, need host `127.0.0.1` and port `1025`, with no username or password.
 
 Each MySQL series has its own data folder, such as `data/mysql-9.7`, and its own root password in `config/mysql-client-9.7.ini`. Changing series never upgrades or moves your databases: a new series starts empty.
