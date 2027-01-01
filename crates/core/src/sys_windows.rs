@@ -5,7 +5,7 @@ use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::io::AsRawHandle;
 use std::os::windows::process::CommandExt;
 use std::path::Path;
-use std::process::Command;
+use std::process::{Child, Command};
 
 use anyhow::{Result, bail};
 use windows_sys::Win32::Foundation::{
@@ -38,6 +38,9 @@ pub fn exe(name: &str) -> String {
     format!("{name}.exe")
 }
 
+/// The PHP program that answers Nginx. PHP-FPM does not exist on Windows.
+pub const PHP_SERVER: &str = "php-cgi";
+
 /// The part of the names of release files that says which system and processor they are for.
 pub const PLATFORM: &str = "windows-x86_64";
 
@@ -59,6 +62,17 @@ pub fn new_console(command: &mut Command) -> &mut Command {
 /// A program that goes on after this one ends, in a group of its own.
 pub fn new_group(command: &mut Command) -> &mut Command {
     command.creation_flags(CREATE_NEW_PROCESS_GROUP)
+}
+
+/// Windows has no signal that asks a program to stop.
+pub fn ask_to_stop(_child: &Child) -> bool {
+    false
+}
+
+/// Ends a service at once. Helpers that it started end too, by themselves or with the job.
+pub fn end(child: &mut Child) {
+    let _ = child.kill();
+    let _ = child.wait();
 }
 
 /// Takes the lock on a file, or returns `None` when another process holds it. The file is opened without sharing.

@@ -102,7 +102,7 @@ Sites:
 
 - [x] Build on Windows, Linux, and macOS in GitHub Actions (`build.yml`): the build and the unit tests pass on all of them. No service has been started on Linux or macOS yet
 - [ ] Choose the source of PHP and Nginx binaries: decided to build them ourselves in GitHub Actions (`packages.yml`, static PHP with static-php-cli, static Nginx), so that each has a checksum of ours. The workflow is written, but it has not run yet, and the manifests are still to do. `zez install` already unpacks `.tar.gz` as well as ZIP (tested with archives made in the tests, not with a real package)
-- [ ] PHP-FPM in place of `php-cgi`
+- [ ] PHP-FPM in place of `php-cgi`: written, and checked only by the compiler and unit tests. It waits for a PHP package to run with
 - [ ] CLI and desktop app on at least two Linux distributions
 - [ ] List missing libraries on each distribution
 

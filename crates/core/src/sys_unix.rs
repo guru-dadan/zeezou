@@ -7,16 +7,19 @@ use std::io::Write;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Child, Command};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use anyhow::{Result, bail};
 
-/// The name of a program file: `php-cgi` here, `php-cgi.exe` on Windows.
+/// The name of a program file: `nginx` here, `nginx.exe` on Windows.
 pub fn exe(name: &str) -> String {
     name.to_string()
 }
+
+/// The PHP program that answers Nginx. PHP-FPM runs the workers, and starts a new one when one ends.
+pub const PHP_SERVER: &str = "php-fpm";
 
 /// The part of the names of release files that says which system and processor they are for.
 pub const PLATFORM: &str = if cfg!(target_os = "macos") {
@@ -40,6 +43,18 @@ pub fn background(command: &mut Command) -> &mut Command {
 /// A program that goes on after this one ends, in a group of its own.
 pub fn new_group(command: &mut Command) -> &mut Command {
     command.process_group(0)
+}
+
+/// Asks a service to stop. PHP-FPM ends its workers first, and Mailpit closes its database.
+pub fn ask_to_stop(child: &Child) -> bool {
+    unsafe { libc::kill(child.id() as i32, libc::SIGTERM) == 0 }
+}
+
+/// Ends a service at once, with the helpers in its group. Without them a worker could keep the port.
+pub fn end(child: &mut Child) {
+    unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL) };
+    let _ = child.kill();
+    let _ = child.wait();
 }
 
 /// Takes the lock on a file, or returns `None` when another process holds it. The lock ends with the file.
@@ -296,6 +311,23 @@ mod tests {
     #[test]
     fn the_language_comes_from_the_environment_style_name() {
         assert_eq!("id_ID.UTF-8".split(['.', '@']).next().unwrap().replace('_', "-"), "id-ID");
+    }
+
+    #[test]
+    fn a_service_ends_together_with_its_helpers() {
+        // The shell starts a helper and prints its number.
+        let mut command = Command::new("sh");
+        command.args(["-c", "sleep 60 & echo $!; wait"]).stdout(std::process::Stdio::piped());
+        let mut child = hide_window(&mut command).spawn().unwrap();
+        let mut line = String::new();
+        std::io::BufRead::read_line(&mut std::io::BufReader::new(child.stdout.take().unwrap()), &mut line).unwrap();
+        let helper: u32 = line.trim().parse().unwrap();
+        end(&mut child);
+        let gone = wait_for_exit(helper, 5000);
+        // An ended helper can stay in the list as a zombie when nobody collects it, as in some containers.
+        let state = std::fs::read_to_string(format!("/proc/{helper}/stat")).unwrap_or_default();
+        let zombie = state.rsplit_once(')').is_some_and(|(_, rest)| rest.trim_start().starts_with('Z'));
+        assert!(gone || zombie);
     }
 
     #[test]

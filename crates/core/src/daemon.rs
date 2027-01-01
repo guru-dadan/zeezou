@@ -540,8 +540,7 @@ fn wait_listening(job: &Job, service: &mut Running, port: u16, log: &str) -> Res
 fn drop_failed(live: &mut Live, id: &str) {
     if let Some(at) = live.running.iter().position(|r| r.id == id) {
         let mut service = live.running.remove(at);
-        let _ = service.child.kill();
-        let _ = service.child.wait();
+        sys::end(&mut service.child);
     }
 }
 
@@ -644,20 +643,14 @@ fn start_mailpit(cx: &Cx, live: &mut Live, spec: &Spec) -> Result<()> {
 
 fn start_php(cx: &Cx, live: &mut Live, spec: &Spec, index: usize) -> Result<()> {
     let app = &cx.plan.php[index];
-    let mut php = services::command(&app.dir.join(sys::exe("php-cgi")), cx.layout);
-    php.arg("-c")
-        .arg(services::php_ini(cx.layout, &app.version))
-        .args(["-b", &format!("127.0.0.1:{}", spec.port)])
-        .env("PHP_FCGI_CHILDREN", "4")
-        .env("PHP_FCGI_MAX_REQUESTS", "0");
-    launch(cx, live, spec, php, "php.log")
+    launch(cx, live, spec, services::php_command(cx.layout, app, spec.port), "php.log")
 }
 
 fn stop_one(cx: &Cx, live: &mut Live, id: &str, port: u16) {
     if let Some(at) = live.running.iter().position(|r| r.id == id) {
         let mut service = live.running.remove(at);
         shut_down_one(cx, &mut service);
-        // The workers of php-cgi may hold the port for a moment after their parent has ended.
+        // The workers of PHP may hold the port for a moment after their parent has ended.
         let deadline = Instant::now() + Duration::from_secs(10);
         while sys::listeners().iter().any(|(p, _)| *p == port) && Instant::now() < deadline {
             sleep(Duration::from_millis(100));
@@ -682,8 +675,8 @@ fn shut_down_one(cx: &Cx, service: &mut Running) {
             Kind::Redis => cx.plan.redis.as_ref().is_some_and(|app| {
                 crate::redis::shutdown_command(cx.layout, app, cx.ports.redis).status().is_ok_and(|s| s.success())
             }),
-            // Mailpit and php-cgi have no shutdown command, so they are simply ended.
-            Kind::Php(_) | Kind::Mailpit => false,
+            // They have no shutdown command. Linux and macOS can ask with a signal, and on Windows they are ended.
+            Kind::Php(_) | Kind::Mailpit => sys::ask_to_stop(&service.child),
         };
     let deadline = Instant::now() + Duration::from_secs(if asked { 30 } else { 0 });
     while matches!(service.child.try_wait(), Ok(None)) && Instant::now() < deadline {
@@ -693,8 +686,7 @@ fn shut_down_one(cx: &Cx, service: &mut Running) {
         if !matches!(service.kind, Kind::Php(_) | Kind::Mailpit) {
             eprintln!("{} did not shut down cleanly and was ended.", service.name);
         }
-        let _ = service.child.kill();
-        let _ = service.child.wait();
+        sys::end(&mut service.child);
     }
 }
 
