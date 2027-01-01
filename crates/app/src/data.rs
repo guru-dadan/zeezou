@@ -167,6 +167,9 @@ pub fn overview(layout: &Layout) -> Overview {
             ports.postgres,
         );
     }
+    if let Some(app) = &plan.redis {
+        row("redis".into(), "Redis", &app.version, ports.redis);
+    }
     if let Some(app) = &plan.mailpit {
         row("mailpit".into(), "Mailpit", &app.version, ports.mail);
     }
@@ -196,11 +199,12 @@ pub struct PackageRow {
     pub update: bool,
 }
 
-pub const PACKAGE_NOTES: [(&str, &str, &str); 7] = [
+pub const PACKAGE_NOTES: [(&str, &str, &str); 8] = [
     ("nginx", "Nginx", "Web server"),
     ("php", "PHP", "Programming language"),
     ("mysql", "MySQL", "Database"),
     ("postgresql", "PostgreSQL", "Database"),
+    ("redis", "Redis", "Cache"),
     ("mailpit", "Mailpit", "Email testing"),
     ("phpmyadmin", "phpMyAdmin", "Database manager"),
     ("adminer", "Adminer", "Database manager"),

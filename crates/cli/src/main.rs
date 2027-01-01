@@ -25,7 +25,7 @@ enum Command {
     },
     /// Choose the version to run, for example: zez use mysql@9.7
     Use {
-        /// name@version, where name is mysql, php, nginx, or mailpit. Use @default to undo a choice.
+        /// name@version, where name is a package such as mysql, php, or redis. Use @default to undo a choice.
         package: String,
         /// Choose the PHP or MySQL version of one site only
         #[arg(long)]
@@ -33,7 +33,7 @@ enum Command {
     },
     /// Install newer versions of the packages that are installed. Sites and data are never touched.
     Update {
-        /// Only these packages: php, mysql, nginx, or mailpit
+        /// Only these packages, such as php or mysql
         packages: Vec<String>,
         /// Only list what would be installed
         #[arg(long)]

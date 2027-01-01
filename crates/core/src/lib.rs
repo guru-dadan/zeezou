@@ -7,6 +7,7 @@ pub mod layout;
 pub mod manifest;
 pub mod mysql;
 pub mod postgres;
+pub mod redis;
 pub mod selfupdate;
 pub mod services;
 #[cfg(unix)]

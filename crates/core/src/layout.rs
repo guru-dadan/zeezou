@@ -23,11 +23,13 @@ pub struct Ports {
     pub mail: u16,
     /// PostgreSQL, when it is installed.
     pub postgres: u16,
+    /// Redis, when it is installed.
+    pub redis: u16,
 }
 
 impl Default for Ports {
     fn default() -> Self {
-        Ports { http: 8080, php: 9000, mysql: 3306, smtp: 1025, mail: 8025, postgres: 5432 }
+        Ports { http: 8080, php: 9000, mysql: 3306, smtp: 1025, mail: 8025, postgres: 5432, redis: 6379 }
     }
 }
 
@@ -142,6 +144,10 @@ impl Layout {
     /// Which MySQL version last opened the data folder of a series.
     pub fn mysql_version_record(&self, series: &str) -> PathBuf {
         self.run().join(format!("mysql-{series}.version"))
+    }
+
+    pub fn redis_data(&self) -> PathBuf {
+        self.data().join("redis")
     }
 
     /// Each PostgreSQL major version has its own data folder.

@@ -177,6 +177,7 @@ const INDONESIAN: &[(&str, &str)] = &[
     ("Open Mailpit", "Buka Mailpit"),
     ("Open phpMyAdmin", "Buka phpMyAdmin"),
     ("Open Adminer", "Buka Adminer"),
+    ("Cache", "Cache"),
     (
         "Adminer asks for the password of the user postgres. It is the last part of the line in the file config/postgres-pgpass-<major>.conf. If you installed Adminer just now, stop and start the services once.",
         "Adminer meminta password pengguna postgres. Itu bagian terakhir dari baris di berkas config/postgres-pgpass-<major>.conf. Jika Adminer baru dipasang, hentikan lalu jalankan layanan sekali.",
@@ -236,7 +237,7 @@ const INDONESIAN: &[(&str, &str)] = &[
     ("The web port is {}.{}", "Port web sekarang {}.{}"),
     ("Use a number from 1024 to 65535 for the web port.", "Pakai angka 1024 sampai 65535 untuk port web."),
     ("Site addresses ending in .test", "Alamat situs berakhiran .test"),
-    ("Needs admin rights. Planned for version 0.5.", "Butuh hak admin. Direncanakan untuk versi 0.5."),
+    ("Needs admin rights. Planned for Phase 5.", "Butuh hak admin. Direncanakan untuk Fase 5."),
     ("Use HTTPS", "Pakai HTTPS"),
     ("Files and updates", "File dan pembaruan"),
     ("Editor", "Editor"),

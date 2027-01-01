@@ -4,7 +4,7 @@ Shared notes for anyone who works on ZeeZou, human or AI. Read this first. The [
 
 ## What this is
 
-ZeeZou is a free, portable local server manager. The command is `zez`. It downloads PHP, Nginx, MySQL, and Mailpit, checks each download against a SHA-256 checksum, and runs them from one folder. Today it runs on Windows only. Linux is planned for v0.4 and macOS for v0.6. The core is Rust. The desktop app, `zeezou.exe`, uses egui, a Rust GUI library, so it is one program with no web view and no JavaScript.
+ZeeZou is a free, portable local server manager. The command is `zez`. It downloads PHP, Nginx, MySQL, and Mailpit, checks each download against a SHA-256 checksum, and runs them from one folder. Today it runs on Windows only. Linux is planned for Phase 4 and macOS for v0.6. The core is Rust. The desktop app, `zeezou.exe`, uses egui, a Rust GUI library, so it is one program with no web view and no JavaScript.
 
 These principles settle most arguments:
 
@@ -15,10 +15,10 @@ These principles settle most arguments:
 5. Native. No WSL, Docker, or virtual machine.
 6. Services listen on `127.0.0.1` only.
 
-## Two kinds of version number
+## Versions and phases
 
 - The crate version in `Cargo.toml` is the number of a build. It started at `0.0.1`. The release workflow refuses a version that is not higher than the last tag.
-- The names `v0.1`, `v0.2`, and so on in the roadmap are milestones, not builds. Builds before the v0.1 milestone are numbered `0.0.x`.
+- The roadmap is divided into phases, from Phase 0 to Phase 7. A phase is a group of work and not a version: phase numbers and build numbers have nothing to do with each other. Only Phase 7 names a version, 1.0.
 
 ## Repository map
 
@@ -32,6 +32,7 @@ These principles settle most arguments:
 | `crates/core/src/services.rs` | What is installed, `plan()` and `preview()`, port allocation, `create_site`, and the generated PHP and Nginx files. |
 | `crates/core/src/terminal.rs` | `zez terminal` and the "Open terminal" buttons: a PowerShell window with the programs of the versions in use on its PATH (only there), `PHPRC` and `MYSQL_HOME` for a `php.ini` and a root sign-in that belong to the terminal (in `config/cli/`), and `ZEZ_HOME`. A site uses its own PHP and MySQL. Windows only so far. |
 | `crates/core/src/mysql.rs` | One MySQL series: config, first start, backup, version record, shutdown. |
+| `crates/core/src/postgres.rs`, `redis.rs` | The same for PostgreSQL (one major version) and Redis. |
 | `crates/core/src/daemon.rs` | The background process, its state file, and how the programs talk to it. |
 | `crates/core/src/db.rs` | `zez db export` and `zez db import`. |
 | `crates/core/src/selfupdate.rs` | Asks the release feed of the repository whether a newer version of ZeeZou exists, and downloads, checks, and installs it. |
@@ -69,6 +70,7 @@ Updates only add folders to `apps/` and replace `zez.exe`, `zeezou.exe`, and `pa
 - Adminer is the same kind of package. Its download is one PHP file, so the manifest says `file = "index.php"` and the installer keeps the file under that name instead of unpacking it. Nginx serves it at `adminer.localhost` (the same block as phpMyAdmin), and Adminer answers with HTTP 403 on its login page when the address has a user name, which is normal.
 - phpMyAdmin is a package, not a service. When `apps/phpmyadmin/<version>` exists, `write_configs` adds a server block for `phpmyadmin.localhost` (served by the default PHP) and writes `config.inc.php` inside that folder on every start, with one server for each MySQL series and cookie sign-in. Its secret is kept in `data/zez/phpmyadmin.secret`, and PHP sessions go to `temp/sessions`. A manifest has only Windows today, because PHP is not packaged for the other systems yet.
 - PostgreSQL (package `postgresql`, service id `postgres-<major>`) runs one major version at a time, with its data in `data/postgres-<major>/`. The first start runs `initdb` into a `.init` folder, gives the user `postgres` a random password, and keeps it in `config/postgres-pgpass-<major>.conf` (the `PGPASSFILE` of the terminal), which must not be lost. It listens on `127.0.0.1`, port 5432 by default (`postgres` under `[ports]`), and stops with `pg_ctl stop -m fast`. A major version is its own update series. The port of the service is a single one, so there is no per-site choice yet.
+- Redis (package and service id `redis`) listens on `127.0.0.1`, port 6379 by default (`redis` under `[ports]`), has no password, and keeps its data in `data/redis/dump.rdb`. The package is a community build (`redis-windows/redis-windows`), not signed, and made for MSYS2: it does not understand Windows paths on its command line. So `redis.rs` starts it inside its data folder and gives it relative paths. It stops with `redis-cli shutdown save`. The line in its log about "maximum open files" is normal on Windows.
 - `zez start php` and `zez stop mysql-9.7` act on one service. Each service has an id (`nginx`, `mailpit`, `php-<version>`, `mysql-<series>`), and a name such as `php` stands for every service that starts with it. The program that asks writes an order file in `data/zez/commands/`, and the daemon answers with a `.done` file next to it. If ZeeZou is not running, the first start runs `zez daemon --idle`, which starts no service until it is asked. `state.toml` lists every service with its status.
 - `services::plan()` reads `zeezou.toml` and `www/`. Each folder in `www/` is a site, served at `<name>.localhost:<port>`. Names use `a-z`, `0-9`, and `-`. A `public/index.php` makes `public/` the root.
 - PHP runs as `php-cgi` with 4 workers, one port per PHP version, so sites can use different versions at once.

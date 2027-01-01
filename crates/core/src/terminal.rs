@@ -74,7 +74,7 @@ pub fn setup(layout: &Layout, site: Option<&str>) -> Result<Setup> {
             env.push(("PGUSER".into(), PathBuf::from("postgres")));
         }
     }
-    for app in [Some(&plan.nginx), plan.mailpit.as_ref()].into_iter().flatten() {
+    for app in [Some(&plan.nginx), plan.mailpit.as_ref(), plan.redis.as_ref()].into_iter().flatten() {
         if present(app) {
             path.push(app.dir.clone());
         }

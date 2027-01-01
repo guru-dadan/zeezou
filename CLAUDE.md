@@ -47,7 +47,7 @@ Built so far: the window with its header, menu, folder tree, and footer, and the
 Still to build, and shown dimmed or as "coming soon" in the app until then:
 
 - The tray icon is built: its menu is native and was not looked at, because the notification area of Windows cannot be photographed from a test. The click on the icon was sent as the message that Windows sends, and the menu commands through the debug hook.
-- "Open ZeeZou when the computer starts" is built. Its value in the real `Run` key was written, read back, and removed, and the key matched its backup afterwards. What nobody has seen yet is Windows opening the app after a real sign-out and sign-in. That needs the maintainer, and the value should point at an installed `zeezou.exe`, not a debug build. Back up the key before you touch it, and ask first.
+- "Open ZeeZou when the computer starts" is built. Its value in the real `Run` key was written, read back, and removed, and the key matched its backup afterwards. The maintainer then turned it on in an installed copy and restarted the computer, and Windows opened the app after the sign-in. Back up the key before you touch it, and ask first.
 - `.test` addresses and HTTPS belong to v0.5. Apache, PostgreSQL, Node.js, and Adminer are in the design, but there is no manifest for them, so the Packages page does not list them.
 - The font of the design (Schibsted Grotesk and JetBrains Mono) needs a download, so it is not used. The app reads the fonts that the system already has (Segoe UI and Consolas on Windows, and Arial, Noto, or DejaVu elsewhere) at run time, with bold for titles, names, and buttons. Without them it falls back to the fonts of egui, which are light and have no bold. Nothing is shipped or downloaded.
 

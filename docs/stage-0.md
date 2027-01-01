@@ -1,4 +1,4 @@
-# Stage 0 findings (Windows)
+# Phase 0 findings (Windows)
 
 Tested on 2026-12-26 on Windows 11 Pro, with binaries copied from an existing Laragon install. All services ran from one test folder on ports 18080 (Nginx), 19000 (php-cgi), and 13306 (MySQL).
 
@@ -58,7 +58,7 @@ A running process therefore does not prove that a service owns its port.
 
 ## Decisions
 
-Accepted on 2026-12-26. Supervision and port checks are implemented. For the runtime, v0.1 only detects missing files; copying them waits for the license check.
+Accepted on 2026-12-26. Supervision and port checks are implemented. For the runtime, Phase 1 only detects missing files; copying them waits for the license check.
 
 **Supervision.** `zez start` launches one background `zez` process. It puts every service in a Windows Job Object, so no process is left behind if it dies. `zez stop` asks it to shut services down cleanly first, because ending a Job Object kills MySQL without a shutdown. No Windows service is used, since installing one needs admin rights.
 

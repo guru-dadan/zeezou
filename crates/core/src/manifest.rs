@@ -64,7 +64,7 @@ pub fn series(version: &str) -> String {
 /// because a new series is a different product with its own data. Mailpit updates inside a major version.
 pub fn update_scope(name: &str, version: &str) -> String {
     // PostgreSQL has a new data format with each major version, so a major version is its own series.
-    let parts = if matches!(name, "mailpit" | "postgresql") { 1 } else { 2 };
+    let parts = if matches!(name, "mailpit" | "postgresql" | "redis") { 1 } else { 2 };
     version.split('.').take(parts).collect::<Vec<_>>().join(".")
 }
 
@@ -125,6 +125,8 @@ mod tests {
         assert_eq!(update_scope("mysql", "8.4.13"), "8.4");
         assert_eq!(update_scope("php", "8.5.14"), "8.5");
         assert_eq!(update_scope("mailpit", "1.35.1"), "1");
+        assert_eq!(update_scope("postgresql", "18.7"), "18");
+        assert_eq!(update_scope("redis", "8.12.2"), "8");
     }
 
     #[test]

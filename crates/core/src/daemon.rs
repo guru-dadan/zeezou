@@ -303,6 +303,7 @@ enum Kind {
     Nginx,
     Mailpit,
     Postgres,
+    Redis,
 }
 
 struct Running {
@@ -346,6 +347,15 @@ fn specs(plan: &Plan, ports: &Ports) -> Vec<Spec> {
             version: app.version.clone(),
             port: ports.postgres,
             kind: Kind::Postgres,
+        });
+    }
+    if let Some(app) = &plan.redis {
+        list.push(Spec {
+            id: "redis".into(),
+            name: "Redis",
+            version: app.version.clone(),
+            port: ports.redis,
+            kind: Kind::Redis,
         });
     }
     if let Some(app) = &plan.mailpit {
@@ -544,6 +554,7 @@ fn start_one(cx: &Cx, live: &mut Live, spec: &Spec) -> Result<()> {
         Kind::Mysql(index) => start_mysql(cx, live, spec, index),
         Kind::Mailpit => start_mailpit(cx, live, spec),
         Kind::Postgres => start_postgres(cx, live, spec),
+        Kind::Redis => start_redis(cx, live, spec),
         Kind::Php(index) => start_php(cx, live, spec, index),
         Kind::Nginx => {
             let command = services::nginx_command(cx.layout, cx.plan);
@@ -597,6 +608,15 @@ fn start_postgres(cx: &Cx, live: &mut Live, spec: &Spec) -> Result<()> {
     let service = live.running.last_mut().context("PostgreSQL was not started")?;
     wait_listening(cx.job, service, spec.port, &log)
         .and_then(|()| crate::postgres::wait_ready(cx.layout, app, &mut service.child, spec.port))
+}
+
+fn start_redis(cx: &Cx, live: &mut Live, spec: &Spec) -> Result<()> {
+    let Some(app) = &cx.plan.redis else { bail!("Redis is not installed") };
+    let child = crate::redis::start(cx.layout, app, spec.port)?;
+    live.running.push(Running { id: spec.id.clone(), name: "Redis".into(), kind: spec.kind, child });
+    let service = live.running.last_mut().context("Redis was not started")?;
+    wait_listening(cx.job, service, spec.port, crate::redis::LOG)
+        .and_then(|()| crate::redis::wait_ready(cx.layout, app, &mut service.child, spec.port))
 }
 
 fn start_mailpit(cx: &Cx, live: &mut Live, spec: &Spec) -> Result<()> {
@@ -658,6 +678,9 @@ fn shut_down_one(cx: &Cx, service: &mut Running) {
             }
             Kind::Postgres => cx.plan.postgres.as_ref().is_some_and(|app| {
                 crate::postgres::shutdown_command(cx.layout, app).status().is_ok_and(|s| s.success())
+            }),
+            Kind::Redis => cx.plan.redis.as_ref().is_some_and(|app| {
+                crate::redis::shutdown_command(cx.layout, app, cx.ports.redis).status().is_ok_and(|s| s.success())
             }),
             // Mailpit and php-cgi have no shutdown command, so they are simply ended.
             Kind::Php(_) | Kind::Mailpit => false,

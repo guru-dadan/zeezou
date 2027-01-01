@@ -205,7 +205,8 @@ pub fn service_rank(name: &str) -> usize {
         "php" => 1,
         "mysql" => 2,
         "postgresql" => 3,
-        _ => 4,
+        "redis" => 4,
+        _ => 5,
     }
 }
 
@@ -815,8 +816,8 @@ fn settings_page(app: &mut ZeezouApp, ui: &mut Ui, p: &Palette) {
                     _ => app.say(false, t("Use a number from 1024 to 65535 for the web port.")),
                 }
             }
-            later(ui, &t("Site addresses ending in .test"), &t("Needs admin rights. Planned for version 0.5."));
-            later(ui, &t("Use HTTPS"), &t("Needs admin rights. Planned for version 0.5."));
+            later(ui, &t("Site addresses ending in .test"), &t("Needs admin rights. Planned for Phase 5."));
+            later(ui, &t("Use HTTPS"), &t("Needs admin rights. Planned for Phase 5."));
         });
 
         card(ui, p, width, wide, |ui| {

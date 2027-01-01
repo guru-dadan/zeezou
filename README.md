@@ -102,6 +102,8 @@ Folder names may use `a-z`, `0-9`, and `-`. If a site has a `public/index.php`, 
 
 Adminer is a second web tool for databases. It speaks to MySQL and PostgreSQL. Install it in Packages, then open it from the MySQL or PostgreSQL page, or at `http://adminer.localhost:8080`. Its login page has the server and the user filled in when you come from the app. PostgreSQL's password is in `config/postgres-pgpass-<major>.conf`.
 
+Redis is optional. Install it in Packages, and it listens on `127.0.0.1`, port `6379`, with no password. Redis does not publish programs for Windows, so this one is a community build from [redis-windows](https://github.com/redis-windows/redis-windows). In PHP, use a library such as Predis: the PHP extension `redis` is not included yet.
+
 phpMyAdmin is optional too. Install it in Packages, start the services, and open it from the MySQL page, or at `http://phpmyadmin.localhost:8080`. Sign in as `root` with the password in `config/mysql-client-<series>.ini`.
 
 Email is caught by Mailpit, which is optional. Read it at `http://127.0.0.1:8025`, or `http://localhost:8025`. Other host names are refused. PHP's `mail()` is routed there automatically. Frameworks that speak SMTP themselves, such as Laravel, need host `127.0.0.1` and port `1025`, with no username or password.
@@ -122,11 +124,11 @@ Windows comes first, followed by Linux and macOS.
 
 | Package | Windows | Linux | macOS |
 |---|---|---|---|
-| PHP | v0.1 | v0.4 | v0.6 |
-| Nginx | v0.1 | v0.4 | v0.6 |
-| MySQL | v0.1 | v0.4 | v0.6 |
-| Mailpit | v0.2 | v0.4 | v0.6 |
-| Apache | v0.5 | v0.5 | v0.6 |
+| PHP | Phase 1 | Phase 4 | Phase 6 |
+| Nginx | Phase 1 | Phase 4 | Phase 6 |
+| MySQL | Phase 1 | Phase 4 | Phase 6 |
+| Mailpit | Phase 2 | Phase 4 | Phase 6 |
+| Apache | Phase 5 | Phase 5 | Phase 6 |
 
 More packages are listed in the [roadmap](ROADMAP.md).
 
@@ -164,7 +166,7 @@ The files are not signed yet, because a code-signing certificate costs money and
 
 ZeeZou is designed and documented for local development. Its defaults favor convenience: services listen only on your own computer, and error messages are shown in full.
 
-A hardened server mode is being considered for after v1.0. Until it exists, use a regular Linux server or containers for public sites.
+A hardened server mode is being considered for after version 1.0. Until it exists, use a regular Linux server or containers for public sites.
 
 ## Contributing
 

@@ -1,6 +1,6 @@
 # ZeeZou roadmap
 
-ZeeZou is a free, portable local server manager for Windows, Linux, and macOS. This page lists what will be built and in what order: Windows first, then Linux, then macOS. Versions ship when they are ready, not on fixed dates. The first build is 0.0.1, and builds before the v0.1 milestone are numbered 0.0.x.
+ZeeZou is a free, portable local server manager for Windows, Linux, and macOS. This page lists what will be built and in what order: Windows first, then Linux, then macOS. The work is divided into phases. A phase is a group of work, not a version number: a phase is done when its list is done, and new versions of ZeeZou come out along the way.
 
 ## Principles
 
@@ -23,7 +23,7 @@ zeezou/
 └── www/        # your projects
 ```
 
-## Stage 0: Feasibility (Windows)
+## Phase 0: Feasibility (Windows)
 
 Prove the riskiest parts before writing the app. Results are in [docs/stage-0.md](docs/stage-0.md).
 
@@ -35,7 +35,7 @@ Prove the riskiest parts before writing the app. Results are in [docs/stage-0.md
 
 **Done when:** a PHP page that reads from MySQL works on a clean Windows install without any installer.
 
-## v0.1: Basic CLI (Windows)
+## Phase 1: Basic CLI (Windows)
 
 Packages:
 
@@ -61,7 +61,7 @@ Sites:
 
 **Done when:** someone new can run their first PHP site on Windows using only the README.
 
-## v0.2: Sites and PHP versions
+## Phase 2: Sites and PHP versions
 
 - [x] `zez use php@8.3` to change the default version
 - [x] A different PHP version for each site
@@ -76,7 +76,7 @@ Sites:
 
 **Done when:** two sites on different PHP versions run at the same time.
 
-## v0.3: Desktop app
+## Phase 3: Desktop app
 
 - [x] Start all and Stop all buttons
 - [x] Start and Stop for one service
@@ -87,27 +87,28 @@ Sites:
 - [x] Tray icon, with a menu and a dot for the state of the services, and an option to keep the app in the tray
 - [x] Start the services when the app opens
 - [x] Tell the person when a newer version is released (asks github.com only when allowed)
-- [ ] Open at sign-in (the value in the real `Run` key is written, found, and removed correctly, and the key is restored exactly. Not yet seen: Windows opening the app after a real sign-out and sign-in)
+- [x] Open at sign-in (seen on Windows 11: after a restart and a sign-in, Windows opened the installed app by itself)
 - [x] phpMyAdmin as a package: served at `phpmyadmin.localhost` after a start, one server for each MySQL series, and an "Open phpMyAdmin" button on the MySQL page (installed, started, and signed in as root on Windows with a scratch folder; not yet on Linux or macOS, where PHP is not packaged)
 - [x] Terminal that knows ZeeZou: "Open terminal" in the app and `zez terminal [site]`. PATH, `php.ini`, and the MySQL sign-in were checked on Windows by running what the terminal would run. A real person typing in the window was not tried
-- [x] PostgreSQL 18.7 on Windows (package from EDB, first start with `initdb` and a random password, `psql` in the terminal, `pdo_pgsql` from PHP, and the data and password kept after a restart). Not yet: 17.12, the `db export` and `db import` commands, a web tool for it, Linux, and macOS
+- [x] PostgreSQL 18.7 on Windows (package from EDB, first start with `initdb` and a random password, `psql` in the terminal, `pdo_pgsql` from PHP, and the data and password kept after a restart). Not yet: 17.12, the `db export` and `db import` commands, Linux, and macOS
 - [x] Adminer 6.3.4 as a package (one PHP file, kept as `index.php`): served at `adminer.localhost`, with "Open Adminer" on the MySQL and PostgreSQL pages. Signed in to both on Windows, and a wrong password was refused. Not yet: Linux and macOS
+- [x] Redis 8.12.2 on Windows, from a community build, because Redis publishes none for Windows. Started alone and with the others, saved in the background, kept its data after a restart, and answered PHP over a plain socket. Not yet: the PHP extension `redis`, Linux, and macOS
 - [x] English and Indonesian
 - [x] Instructions for the SmartScreen warning, in the README (the files are still not signed)
 
-**Done when:** everything in v0.2 works without a terminal.
+**Done when:** everything in Phase 2 works without a terminal.
 
-## v0.4: Linux
+## Phase 4: Linux
 
-- [ ] Build on Windows, Linux, and macOS in GitHub Actions (`build.yml`): the code is checked for Linux and Apple silicon on this PC and the workflow is written, but it has not run on GitHub yet, and nothing has run on Linux or macOS
+- [x] Build on Windows, Linux, and macOS in GitHub Actions (`build.yml`): the build and the unit tests pass on all of them. No service has been started on Linux or macOS yet
 - [ ] Choose the source of PHP and Nginx binaries: decided to build them ourselves in GitHub Actions (`packages.yml`, static PHP with static-php-cli, static Nginx), so that each has a checksum of ours. The workflow is written, but it has not run yet, and the manifests are still to do. `zez install` already unpacks `.tar.gz` as well as ZIP (tested with archives made in the tests, not with a real package)
 - [ ] PHP-FPM in place of `php-cgi`
 - [ ] CLI and desktop app on at least two Linux distributions
 - [ ] List missing libraries on each distribution
 
-**Done when:** everything in v0.3 works on two Linux distributions without system packages for PHP, Nginx, or MySQL.
+**Done when:** everything in Phase 3 works on two Linux distributions without system packages for PHP, Nginx, or MySQL.
 
-## v0.5: Apache, domains, and HTTPS
+## Phase 5: Apache, domains, and HTTPS
 
 - [ ] Apache on Windows and Linux
 - [ ] Apache builds for Linux through GitHub Actions
@@ -118,31 +119,31 @@ Sites:
 
 **Done when:** the same site works on Nginx and Apache, over HTTPS, at a `.test` domain.
 
-## v0.6: macOS
+## Phase 6: macOS
 
 - [ ] macOS on Apple Silicon and Intel
 - [ ] Apache builds for macOS through GitHub Actions
 - [ ] Instructions for opening the app on macOS before it is notarized
 
-**Done when:** everything in v0.5 works on Apple Silicon and Intel.
+**Done when:** everything in Phase 5 works on Apple Silicon and Intel.
 
-## v1.0: Stable
+## Phase 7: Stable (version 1.0)
 
 - [ ] Manifest format and folder layout frozen, with migrations for any later change
-- [ ] Automated tests on all three systems (they run in `build.yml`, and the last run on Linux and macOS failed in two tests that named Windows. They are fixed, and a green run is still to be seen)
+- [x] Automated tests on all three systems (the unit tests run in `build.yml` and pass. They start no services)
 - [x] In-app updates: tried against a real release on GitHub (a portable 0.0.3 copy found 0.0.5, downloaded and checked it, and came back as 0.0.5). Not yet tried: a copy that the setup installed, with services running
 - [ ] Complete documentation and contributor guide
 
-**Done when:** a v0.6 folder upgrades to v1.0 on all three systems without losing sites or data.
+**Done when:** a folder from Phase 6 upgrades to version 1.0 on all three systems without losing sites or data.
 
-## After v1.0
+## After Phase 7
 
 Built according to demand:
 
 | Area | Candidates |
 |---|---|
 | Databases | MariaDB, PostgreSQL, MongoDB |
-| Cache | Valkey or Redis, Memcached |
+| Cache | Memcached |
 | Languages | Node.js, Python, Go |
 | Web servers | Caddy, FrankenPHP |
 | Tools | Cloudflare Tunnel, cron |
@@ -170,8 +171,8 @@ ZeeZou is a development tool. A separate, opt-in server mode would need all of t
 | Challenge | Plan |
 |---|---|
 | PHP-FPM is not available on Windows | Use `php-cgi` with several workers on Windows and PHP-FPM elsewhere |
-| Nginx for Windows is a beta, and only one worker does any work | Accept it for local development, and offer Apache from v0.5 |
-| PHP for Windows needs the Visual C++ runtime | Decide in Stage 0, and detect it before starting PHP |
+| Nginx for Windows is a beta, and only one worker does any work | Accept it for local development, and offer Apache from Phase 5 |
+| PHP for Windows needs the Visual C++ runtime | Decide in Phase 0, and detect it before starting PHP |
 | Old PHP downloads move to an archive folder | Several URLs per package, all checked against one SHA-256 |
 | No official portable Nginx or Apache for Linux and macOS | Verified third-party binaries, or our own builds in GitHub Actions |
 | Linux binaries can fail on a different glibc version | Static binaries, or builds made on an older distribution |

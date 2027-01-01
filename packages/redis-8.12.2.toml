@@ -1,0 +1,9 @@
+# A community build. Redis itself does not publish programs for Windows.
+name = "redis"
+version = "8.12.2"
+os = "windows"
+arch = "x86_64"
+sha256 = "885bbe7c561448d65b7330a74b173a215a9003ef6299eaf765d6e0f9f775c16a"
+urls = [
+  "https://github.com/redis-windows/redis-windows/releases/download/8.12.2/Redis-8.12.2-Windows-x64-msys2.zip",
+]

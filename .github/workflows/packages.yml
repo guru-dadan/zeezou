@@ -109,7 +109,7 @@ jobs:
         run: |
           cat > craft.yml <<EOF
           php-version: ${PHP_VERSION}
-          extensions: bcmath,calendar,ctype,curl,dom,exif,fileinfo,filter,gd,iconv,intl,mbstring,mysqli,mysqlnd,opcache,openssl,pdo,pdo_mysql,pdo_sqlite,phar,posix,session,simplexml,sodium,sqlite3,tokenizer,xml,xmlreader,xmlwriter,zip,zlib
+          extensions: bcmath,calendar,ctype,curl,dom,exif,fileinfo,filter,gd,iconv,intl,mbstring,mysqli,mysqlnd,opcache,openssl,pdo,pdo_mysql,pdo_pgsql,pdo_sqlite,pgsql,phar,posix,redis,session,simplexml,sodium,sqlite3,tokenizer,xml,xmlreader,xmlwriter,zip,zlib
           sapi:
             - cli
             - fpm
@@ -121,6 +121,8 @@ jobs:
           reported=$(buildroot/bin/php -r 'echo PHP_VERSION;')
           [ "$reported" = "$PHP_VERSION" ] || { echo "::error::php reports $reported, but $PHP_VERSION was asked."; exit 1; }
           buildroot/bin/php -m | grep -qx pdo_mysql || { echo "::error::pdo_mysql is missing."; exit 1; }
+          buildroot/bin/php -m | grep -qx pdo_pgsql || { echo "::error::pdo_pgsql is missing."; exit 1; }
+          buildroot/bin/php -m | grep -qx redis || { echo "::error::redis is missing."; exit 1; }
           buildroot/bin/php-fpm -v
 
       - name: Pack
@@ -232,7 +234,7 @@ jobs:
             [ "${#found[@]}" -gt 0 ] || return 0
             if ! gh release view "$tag" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
               gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-                --title "$title" \
+                --title "$title" --latest=false \
                 --notes "$title, built by the Build packages workflow. Each archive has a .sha256 file. Only ZeeZou should need these files."
             fi
             gh release upload "$tag" "${found[@]}" --repo "$GITHUB_REPOSITORY"
