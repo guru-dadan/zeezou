@@ -338,7 +338,16 @@ mod tests {
         let first = lock_file(&path).unwrap();
         assert!(lock_file(&path).is_none());
         drop(first);
-        assert!(lock_file(&path).is_some());
+        // Another test can be starting a program right now. The new process holds the file, and with it the
+        // lock, until its own program takes over, so the lock can stay for a moment.
+        let free = (0..100).any(|_| {
+            let got = lock_file(&path).is_some();
+            if !got {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            got
+        });
+        assert!(free, "the lock was not given back");
         let _ = std::fs::remove_dir_all(dir);
     }
 }

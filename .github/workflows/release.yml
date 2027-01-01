@@ -207,11 +207,9 @@ jobs:
         if: matrix.target != ''
         run: rustup target add "$TARGET"
 
-      # The tests were written on Windows. Some still use Windows names, so a failure here
-      # is shown as a warning and does not stop the release.
+      # A failed test stops the release. A cross build cannot be run here, so it is not tested.
       - name: Test
         if: matrix.target == ''
-        continue-on-error: true
         run: cargo test --locked --workspace
 
       - name: Build
