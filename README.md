@@ -4,7 +4,9 @@
 
 ZeeZou is a free, portable local server manager for Windows, Linux, and macOS. Download PHP, Nginx, MySQL, and other tools, run them from one folder, and switch versions when you need to. No installer is needed, and there are no license keys.
 
-> **Status: early development.** There is no release yet. `install`, `start`, `stop`, and `status` work on Windows when built from source; the other commands below show the intended design. See the [roadmap](ROADMAP.md) for progress.
+> **Status: early development.** Releases are available, and ZeeZou has been tried on Windows 11. Linux and macOS builds exist, but nothing has been run on them yet. See the [roadmap](ROADMAP.md) for progress.
+
+**[Download the latest release](https://github.com/guru-dadan/zeezou/releases/latest)** · **[Read the wiki](https://github.com/guru-dadan/zeezou/wiki)**
 
 ## Why ZeeZou
 
@@ -15,19 +17,21 @@ ZeeZou is a free, portable local server manager for Windows, Linux, and macOS. D
 - **Small.** The core is written in Rust.
 - **Native.** No WSL, Docker, or virtual machine.
 
-## Planned usage
+## Quick start (Windows)
 
-ZeeZou is the name of the app. `zez` is the command you type.
+Get the setup or the portable ZIP from the [latest release](https://github.com/guru-dadan/zeezou/releases/latest). Open ZeeZou, install PHP, Nginx, and MySQL in **Packages**, then press **Start all**.
+
+ZeeZou is the name of the app. `zez` is the command you type:
 
 ```sh
 zez install php@8.4 nginx mysql mailpit   # download and verify packages
 zez start                                 # start all services
 zez status                                # see what is running
-zez use php@8.3                           # switch the PHP version
+zez use php@8.5                           # switch the PHP version
 zez stop                                  # stop all services
 ```
 
-Sites will be served at `http://my-site.localhost:8080`, and email sent by PHP will be caught by Mailpit instead of being delivered.
+Sites in `www/<name>/` are served at `http://<name>.localhost:8080`, and email sent by PHP is caught by Mailpit instead of being delivered. The [wiki](https://github.com/guru-dadan/zeezou/wiki/Getting-Started) has the steps.
 
 ## Build from source (Windows)
 
@@ -118,19 +122,20 @@ Several series can run at once, and each site can use its own:
 
 The site reads its MySQL port from `ZEZ_MYSQL_PORT` in PHP. To move databases to another series, use `zez db export` and `zez db import`. Before a different MySQL version opens a data folder, a copy of the data is saved in `data/backups/`. `zez update` installs newer versions of what is installed, and never touches your data. See [docs/mysql.md](docs/mysql.md).
 
-## Planned packages
-
-Windows comes first, followed by Linux and macOS.
+## Packages
 
 | Package | Windows | Linux | macOS |
 |---|---|---|---|
-| PHP | Phase 1 | Phase 4 | Phase 6 |
-| Nginx | Phase 1 | Phase 4 | Phase 6 |
-| MySQL | Phase 1 | Phase 4 | Phase 6 |
-| Mailpit | Phase 2 | Phase 4 | Phase 6 |
+| PHP | 8.4, 8.5 | 8.5, not run yet | Phase 6 |
+| Nginx | Yes | Not run yet | Phase 6 |
+| MySQL | 8.4, 9.7 | 9.7, not run yet | Phase 6 |
+| Mailpit | Yes | Not run yet | Phase 6 |
+| PostgreSQL | 17, 18 | Not yet | Not yet |
+| Redis | Yes | Not yet | Not yet |
+| phpMyAdmin, Adminer | Yes | Not yet | Not yet |
 | Apache | Phase 5 | Phase 5 | Phase 6 |
 
-More packages are listed in the [roadmap](ROADMAP.md).
+Linux packages are in the source code and come with the release after 0.1.3. What comes next is in the [roadmap](ROADMAP.md).
 
 ## System requirements
 
