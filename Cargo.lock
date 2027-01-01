@@ -4771,7 +4771,7 @@ dependencies = [
 
 [[package]]
 name = "zeezou-app"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "anyhow",
  "eframe",
@@ -4781,7 +4781,7 @@ dependencies = [
 
 [[package]]
 name = "zeezou-core"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "anyhow",
  "flate2",
@@ -4892,7 +4892,7 @@ dependencies = [
 
 [[package]]
 name = "zez"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "anyhow",
  "clap",
