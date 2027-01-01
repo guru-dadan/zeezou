@@ -16,15 +16,15 @@ on:
       php_version:
         description: PHP version to build, such as 8.4.29. Leave empty to skip PHP.
         type: string
-        default: ""
+        default: "8.5.14"
       nginx_version:
         description: Nginx version to build, such as 1.30.0. Leave empty to skip Nginx.
         type: string
-        default: ""
+        default: "1.30.9"
       nginx_sha256:
-        description: SHA-256 of the nginx source file (nginx-<version>.tar.gz). Needed when building Nginx.
+        description: SHA-256 of the nginx source file (nginx-<version>.tar.gz). Change it together with the version.
         type: string
-        default: ""
+        default: "ac9d2bdee6da1f98e12eedf25775048dab2ca2253a4979f54f0402eaaf414039"
       linux:
         description: Build for Linux (x86_64)
         type: boolean
@@ -48,6 +48,9 @@ jobs:
     outputs:
       php: ${{ steps.plan.outputs.php }}
       nginx: ${{ steps.plan.outputs.nginx }}
+      php_version: ${{ steps.plan.outputs.php_version }}
+      nginx_version: ${{ steps.plan.outputs.nginx_version }}
+      nginx_sha256: ${{ steps.plan.outputs.nginx_sha256 }}
     steps:
       - name: Plan
         id: plan
@@ -58,10 +61,16 @@ jobs:
           LINUX: ${{ inputs.linux }}
           MACOS: ${{ inputs.macos }}
         run: |
+          # A copied value can bring spaces with it. The other jobs use the cleaned values.
+          PHP_VERSION="${PHP_VERSION//[[:space:]]/}"
+          NGINX_VERSION="${NGINX_VERSION//[[:space:]]/}"
+          NGINX_SHA256="${NGINX_SHA256//[[:space:]]/}"
+          NGINX_SHA256="${NGINX_SHA256,,}"
+          echo "PHP '$PHP_VERSION', Nginx '$NGINX_VERSION', SHA-256 '$NGINX_SHA256', Linux $LINUX, macOS $MACOS"
           number='^[0-9]+\.[0-9]+\.[0-9]+$'
           php=()
           if [ -n "$PHP_VERSION" ]; then
-            [[ "$PHP_VERSION" =~ $number ]] || { echo "::error::The PHP version must be three numbers, such as 8.4.29."; exit 1; }
+            [[ "$PHP_VERSION" =~ $number ]] || { echo "::error::The PHP version must be three numbers, such as 8.4.29. The form has '$PHP_VERSION'."; exit 1; }
             if [ "$LINUX" = "true" ]; then php+=('{"platform":"linux-x86_64","os":"ubuntu-latest"}'); fi
             if [ "$MACOS" = "true" ]; then
               php+=('{"platform":"macos-aarch64","os":"macos-latest"}')
@@ -70,16 +79,21 @@ jobs:
           fi
           nginx=()
           if [ -n "$NGINX_VERSION" ]; then
-            [[ "$NGINX_VERSION" =~ $number ]] || { echo "::error::The Nginx version must be three numbers, such as 1.30.0."; exit 1; }
-            [[ "$NGINX_SHA256" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::Give the SHA-256 of the nginx source file, 64 lowercase hex digits."; exit 1; }
+            [[ "$NGINX_VERSION" =~ $number ]] || { echo "::error::The Nginx version must be three numbers, such as 1.30.0. The form has '$NGINX_VERSION'."; exit 1; }
+            [[ "$NGINX_SHA256" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::Give the SHA-256 of the nginx source file, 64 hex digits. The form has '$NGINX_SHA256'."; exit 1; }
             if [ "$LINUX" = "true" ]; then nginx+=('{"platform":"linux-x86_64"}'); fi
           fi
           if [ "${#php[@]}" -eq 0 ] && [ "${#nginx[@]}" -eq 0 ]; then
             echo "::error::Nothing to build. Give a version and tick a system."
             exit 1
           fi
-          echo "php=[$(IFS=,; echo "${php[*]}")]" >> "$GITHUB_OUTPUT"
-          echo "nginx=[$(IFS=,; echo "${nginx[*]}")]" >> "$GITHUB_OUTPUT"
+          {
+            echo "php=[$(IFS=,; echo "${php[*]}")]"
+            echo "nginx=[$(IFS=,; echo "${nginx[*]}")]"
+            echo "php_version=$PHP_VERSION"
+            echo "nginx_version=$NGINX_VERSION"
+            echo "nginx_sha256=$NGINX_SHA256"
+          } >> "$GITHUB_OUTPUT"
 
   php:
     name: PHP for ${{ matrix.platform }}
@@ -92,7 +106,7 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.plan.outputs.php) }}
     env:
-      PHP_VERSION: ${{ inputs.php_version }}
+      PHP_VERSION: ${{ needs.plan.outputs.php_version }}
       PLATFORM: ${{ matrix.platform }}
     steps:
       # The builder is the nightly build of static-php-cli. Its checksum is written to the log,
@@ -151,8 +165,8 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.plan.outputs.nginx) }}
     env:
-      NGINX_VERSION: ${{ inputs.nginx_version }}
-      NGINX_SHA256: ${{ inputs.nginx_sha256 }}
+      NGINX_VERSION: ${{ needs.plan.outputs.nginx_version }}
+      NGINX_SHA256: ${{ needs.plan.outputs.nginx_sha256 }}
       PLATFORM: ${{ matrix.platform }}
     steps:
       - name: Download the source and check it
@@ -184,7 +198,7 @@ jobs:
       - name: The build must be what was asked for, and static
         run: |
           [ "$(./nginx-built -v 2>&1)" = "nginx version: nginx/$NGINX_VERSION" ] || { echo "::error::nginx reports a different version."; ./nginx-built -v; exit 1; }
-          if ldd ./nginx-built 2>&1 | grep -qv "not a dynamic executable"; then
+          if ldd ./nginx-built 2>&1 | grep -qvE "not a dynamic executable|statically linked"; then
             echo "::error::nginx is not static."
             ldd ./nginx-built || true
             exit 1
@@ -216,8 +230,8 @@ jobs:
     permissions:
       contents: write # creates the tags and the releases
     env:
-      PHP_VERSION: ${{ inputs.php_version }}
-      NGINX_VERSION: ${{ inputs.nginx_version }}
+      PHP_VERSION: ${{ needs.plan.outputs.php_version }}
+      NGINX_VERSION: ${{ needs.plan.outputs.nginx_version }}
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/download-artifact@v8
