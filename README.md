@@ -102,7 +102,7 @@ Folder names may use `a-z`, `0-9`, and `-`. If a site has a `public/index.php`, 
 
 Adminer is a second web tool for databases. It speaks to MySQL and PostgreSQL. Install it in Packages, then open it from the MySQL or PostgreSQL page, or at `http://adminer.localhost:8080`. Its login page has the server and the user filled in when you come from the app. PostgreSQL's password is in `config/postgres-pgpass-<major>.conf`.
 
-Redis is optional. Install it in Packages, and it listens on `127.0.0.1`, port `6379`, with no password. Redis does not publish programs for Windows, so this one is a community build from [redis-windows](https://github.com/redis-windows/redis-windows). In PHP, use a library such as Predis: the PHP extension `redis` is not included yet.
+Redis is optional. Install it in Packages, and it listens on `127.0.0.1`, port `6379`, with no password. Redis does not publish programs for Windows, so this one is a community build from [redis-windows](https://github.com/redis-windows/redis-windows). The PHP extension `redis` is installed together with PHP 8.4 and 8.5. If you installed PHP before this was added, press "Add redis" in Packages, or run `zez update`, then stop and start the services.
 
 phpMyAdmin is optional too. Install it in Packages, start the services, and open it from the MySQL page, or at `http://phpmyadmin.localhost:8080`. Sign in as `root` with the password in `config/mysql-client-<series>.ini`.
 

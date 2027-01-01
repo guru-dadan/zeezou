@@ -1,6 +1,6 @@
 //! Package manifests: one TOML file per package version in `packages/`.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
@@ -18,6 +18,30 @@ pub struct Manifest {
     /// For a download that is one file and not an archive: the name that it gets in the package folder.
     #[serde(default)]
     pub file: Option<String>,
+    /// PHP extensions that PHP does not ship. They are added to the package folder after it is installed.
+    #[serde(default)]
+    pub extensions: Vec<Extension>,
+}
+
+/// One PHP extension for Windows, made for the PHP version of its manifest.
+#[derive(Deserialize, Debug, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct Extension {
+    /// Such as `redis`. It is saved as `ext/php_redis.dll`.
+    pub name: String,
+    pub version: String,
+    pub sha256: String,
+    /// Tried in order. Every one must serve the same ZIP file.
+    pub urls: Vec<String>,
+    /// The name of the DLL inside the ZIP file.
+    pub dll: String,
+}
+
+impl Extension {
+    /// Where the extension lives inside the folder of a PHP version.
+    pub fn path(&self, php: &Path) -> PathBuf {
+        php.join("ext").join(format!("php_{}.dll", self.name))
+    }
 }
 
 impl Manifest {
@@ -30,7 +54,8 @@ impl Manifest {
         if !safe(&m.name) || !safe(&m.version) {
             bail!("invalid package name or version");
         }
-        if m.sha256.len() != 64 || !m.sha256.chars().all(|c| c.is_ascii_hexdigit()) {
+        let hash = |s: &str| s.len() == 64 && s.chars().all(|c| c.is_ascii_hexdigit());
+        if !hash(&m.sha256) || !m.extensions.iter().all(|e| hash(&e.sha256)) {
             bail!("sha256 must be 64 hexadecimal characters");
         }
         if let Some(file) = &m.file
@@ -38,10 +63,18 @@ impl Manifest {
         {
             bail!("invalid file name");
         }
-        if m.urls.is_empty() {
+        if !m.extensions.iter().all(|e| safe(&e.name) && safe(&e.version)) {
+            bail!("invalid extension name or version");
+        }
+        if m.urls.is_empty() || m.extensions.iter().any(|e| e.urls.is_empty()) {
             bail!("at least one URL is required");
         }
         Ok(m)
+    }
+
+    /// The extensions that the PHP in `dir` does not have yet. One that the person added is left alone.
+    pub fn missing_extensions(&self, dir: &Path) -> Vec<&Extension> {
+        self.extensions.iter().filter(|e| !e.path(dir).is_file()).collect()
     }
 }
 
@@ -127,6 +160,39 @@ mod tests {
         assert_eq!(update_scope("mailpit", "1.35.1"), "1");
         assert_eq!(update_scope("postgresql", "18.7"), "18");
         assert_eq!(update_scope("redis", "8.12.2"), "8");
+    }
+
+    #[test]
+    fn an_extension_cannot_climb_out_and_needs_a_hash() {
+        let make = |name: &str, sha: &str| {
+            let good = "a".repeat(64);
+            Manifest::parse(&format!(
+                "name='php'\nversion='8.5.14'\nos='windows'\narch='x86_64'\nsha256='{good}'\nurls=['https://x/y.zip']\n\
+                 [[extensions]]\nname='{name}'\nversion='6.4.0'\nsha256='{sha}'\nurls=['https://x/r.zip']\ndll='r.dll'"
+            ))
+        };
+        let good = "b".repeat(64);
+        let m = make("redis", &good).unwrap();
+        assert_eq!(m.extensions[0].path(Path::new("php")), Path::new("php").join("ext").join("php_redis.dll"));
+        assert!(make("../redis", &good).is_err());
+        assert!(make("redis", "abc").is_err());
+    }
+
+    /// A mistake in a manifest would hide every package from the person, so the real ones are read here.
+    #[test]
+    fn every_manifest_in_the_repository_is_valid() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages");
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            let m = Manifest::parse(&std::fs::read_to_string(&path).unwrap())
+                .unwrap_or_else(|e| panic!("{}: {e:#}", path.display()));
+            if m.name == "php" && m.os == "windows" {
+                // An extension works only with the PHP series that it was built for.
+                let built_for = format!("-{}-nts-", series(&m.version));
+                assert!(m.extensions.iter().any(|e| e.name == "redis"), "{}", path.display());
+                assert!(m.extensions.iter().all(|e| e.dll.contains(&built_for)), "{}", path.display());
+            }
+        }
     }
 
     #[test]

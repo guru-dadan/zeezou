@@ -9,7 +9,7 @@ use sha2::{Digest, Sha256};
 use ureq::tls::{RootCerts, TlsConfig};
 
 use crate::layout::Layout;
-use crate::manifest::{self, Manifest};
+use crate::manifest::{self, Extension, Manifest};
 
 pub fn install(layout: &Layout, spec: &str) -> Result<()> {
     install_manifest(layout, &manifest::find(&layout.packages(), spec)?)
@@ -19,14 +19,14 @@ pub fn install_manifest(layout: &Layout, m: &Manifest) -> Result<()> {
     let target = layout.apps().join(&m.name).join(&m.version);
     if target.exists() {
         println!("{} {} is already installed.", m.name, m.version);
-        return Ok(());
+        return add_extensions(layout, m, &target);
     }
     let downloads = layout.root.join("downloads");
     fs::create_dir_all(&downloads)?;
     // The name says nothing about the format. It is found from the first bytes, because the sources differ.
     let archive = downloads.join(format!("{}-{}.archive", m.name, m.version));
     println!("Downloading {} {}...", m.name, m.version);
-    download(m, &archive)?;
+    download(&format!("{} {}", m.name, m.version), &m.urls, &m.sha256, &archive)?;
 
     // Extract beside the target and rename at the end, so a failure leaves no half package.
     let partial = target.with_file_name(format!("{}.partial", m.version));
@@ -47,6 +47,43 @@ pub fn install_manifest(layout: &Layout, m: &Manifest) -> Result<()> {
     fs::rename(&partial, &target)?;
     let _ = fs::remove_file(&archive);
     println!("Installed {} {}.", m.name, m.version);
+    add_extensions(layout, m, &target)
+}
+
+/// Adds the extensions that the PHP in `target` does not have yet. PHP itself is complete at this point,
+/// so a failure here leaves a PHP that works, and installing it again tries the extensions again.
+fn add_extensions(layout: &Layout, m: &Manifest, target: &Path) -> Result<()> {
+    for e in m.missing_extensions(target) {
+        add_extension(layout, m, e, target).with_context(|| {
+            format!(
+                "{} {} is installed, but without the extension {}. Install it again to try once more",
+                m.name, m.version, e.name
+            )
+        })?;
+        println!("Added the extension {} {} to {} {}.", e.name, e.version, m.name, m.version);
+    }
+    Ok(())
+}
+
+fn add_extension(layout: &Layout, m: &Manifest, e: &Extension, target: &Path) -> Result<()> {
+    let downloads = layout.root.join("downloads");
+    fs::create_dir_all(&downloads)?;
+    let archive = downloads.join(format!("{}-{}-{}-{}.archive", m.name, m.version, e.name, e.version));
+    println!("Downloading the extension {} {}...", e.name, e.version);
+    download(&format!("the extension {} {}", e.name, e.version), &e.urls, &e.sha256, &archive)?;
+    let dll = e.path(target);
+    if let Some(parent) = dll.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    // Write beside the target and rename at the end, so a failure leaves no half file for PHP to load.
+    let partial = dll.with_extension("partial");
+    {
+        let mut zip = zip::ZipArchive::new(File::open(&archive)?).context("not a ZIP file")?;
+        let mut entry = zip.by_name(&e.dll).with_context(|| format!("{} is not in the download", e.dll))?;
+        std::io::copy(&mut entry, &mut File::create(&partial)?)?;
+    }
+    fs::rename(&partial, &dll)?;
+    let _ = fs::remove_file(&archive);
     Ok(())
 }
 
@@ -80,17 +117,17 @@ fn fetch(url: &str, to: &Path) -> Result<String> {
     Ok(hash.finalize().iter().map(|b| format!("{b:02x}")).collect())
 }
 
-fn download(m: &Manifest, to: &Path) -> Result<()> {
+fn download(what: &str, urls: &[String], sha256: &str, to: &Path) -> Result<()> {
     let mut problems = Vec::new();
-    for url in &m.urls {
+    for url in urls {
         match fetch(url, to) {
-            Ok(sum) if sum.eq_ignore_ascii_case(&m.sha256) => return Ok(()),
+            Ok(sum) if sum.eq_ignore_ascii_case(sha256) => return Ok(()),
             Ok(sum) => problems.push(format!("{url}: checksum mismatch (got {sum})")),
             Err(e) => problems.push(format!("{url}: {e}")),
         }
         let _ = fs::remove_file(to);
     }
-    bail!("could not download {} {}:\n  {}", m.name, m.version, problems.join("\n  "))
+    bail!("could not download {what}:\n  {}", problems.join("\n  "))
 }
 
 /// Extracts a ZIP or a .tar.gz, which is told apart by its first bytes.

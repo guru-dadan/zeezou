@@ -145,6 +145,11 @@ const INDONESIAN: &[(&str, &str)] = &[
         "Versi yang dipakai berlaku untuk semua situs yang belum memilih sendiri.",
     ),
     ("PHP is not installed. Install it in Packages.", "PHP belum terpasang. Pasang di Paket."),
+    ("Add {}", "Tambah {}"),
+    (
+        "The extension is added. Press Stop all, then Start all, to use it.",
+        "Ekstensi sudah ditambahkan. Tekan Hentikan semua, lalu Jalankan semua, untuk memakainya.",
+    ),
     ("In use", "Dipakai"),
     ("Installed", "Terpasang"),
     ("Use this version", "Pakai versi ini"),

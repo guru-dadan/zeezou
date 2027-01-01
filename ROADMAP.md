@@ -92,7 +92,8 @@ Sites:
 - [x] Terminal that knows ZeeZou: "Open terminal" in the app and `zez terminal [site]`. PATH, `php.ini`, and the MySQL sign-in were checked on Windows by running what the terminal would run. A real person typing in the window was not tried
 - [x] PostgreSQL 18.7 on Windows (package from EDB, first start with `initdb` and a random password, `psql` in the terminal, `pdo_pgsql` from PHP, and the data and password kept after a restart). Not yet: 17.12, the `db export` and `db import` commands, Linux, and macOS
 - [x] Adminer 6.3.4 as a package (one PHP file, kept as `index.php`): served at `adminer.localhost`, with "Open Adminer" on the MySQL and PostgreSQL pages. Signed in to both on Windows, and a wrong password was refused. Not yet: Linux and macOS
-- [x] Redis 8.12.2 on Windows, from a community build, because Redis publishes none for Windows. Started alone and with the others, saved in the background, kept its data after a restart, and answered PHP over a plain socket. Not yet: the PHP extension `redis`, Linux, and macOS
+- [x] Redis 8.12.2 on Windows, from a community build, because Redis publishes none for Windows. Started alone and with the others, saved in the background, kept its data after a restart, and answered PHP over a plain socket. Not yet: Linux and macOS
+- [x] The PHP extension `redis` (phpredis 6.4.0) on Windows, added to PHP when it is installed, or later with "Add redis" or `zez update`. It ran with PHP 8.5.14 and 8.4.29: read, write, and PHP sessions in Redis. Not yet: Linux and macOS
 - [x] English and Indonesian
 - [x] Instructions for the SmartScreen warning, in the README (the files are still not signed)
 

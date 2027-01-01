@@ -197,6 +197,8 @@ pub struct PackageRow {
     pub installed: bool,
     /// A newer version of what is installed, inside the same series.
     pub update: bool,
+    /// Extensions that ZeeZou offers and that the installed PHP does not have yet, such as `redis`.
+    pub missing: Vec<String>,
 }
 
 pub const PACKAGE_NOTES: [(&str, &str, &str); 8] = [
@@ -216,10 +218,16 @@ pub fn packages(layout: &Layout) -> Vec<PackageRow> {
     let mut rows: Vec<PackageRow> = manifest::list(&layout.packages())
         .unwrap_or_default()
         .into_iter()
-        .map(|m| PackageRow {
-            installed: layout.apps().join(&m.name).join(&m.version).is_dir(),
-            update: pending.iter().any(|p| p.manifest.name == m.name && p.manifest.version == m.version),
-            manifest: m,
+        .map(|m| {
+            let dir = layout.apps().join(&m.name).join(&m.version);
+            let installed = dir.is_dir();
+            let missing = if installed { m.missing_extensions(&dir) } else { Vec::new() };
+            PackageRow {
+                installed,
+                update: pending.iter().any(|p| p.manifest.name == m.name && p.manifest.version == m.version),
+                missing: missing.iter().map(|e| e.name.clone()).collect(),
+                manifest: m,
+            }
         })
         .collect();
     rows.sort_by(|a, b| {
@@ -414,7 +422,14 @@ pub fn spawn(ctx: &egui::Context, layout: &Layout, job: Job, tx: &Sender<Done>) 
                 }
             }),
             Job::Install(m) => {
-                install::install_manifest(&layout, &m).map(|()| tf("Installed {} {}.", &[&m.name, &m.version]))
+                let had_it = layout.apps().join(&m.name).join(&m.version).is_dir();
+                install::install_manifest(&layout, &m).map(|()| {
+                    if had_it && !m.extensions.is_empty() {
+                        t("The extension is added. Press Stop all, then Start all, to use it.")
+                    } else {
+                        tf("Installed {} {}.", &[&m.name, &m.version])
+                    }
+                })
             }
         };
         let done = match outcome {

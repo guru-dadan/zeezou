@@ -7,3 +7,13 @@ urls = [
   "https://downloads.php.net/~windows/releases/php-8.5.14-nts-Win32-vs17-x64.zip",
   "https://downloads.php.net/~windows/releases/archives/php-8.5.14-nts-Win32-vs17-x64.zip",
 ]
+
+# PHP for Windows does not ship this one. It comes from the makers of phpredis.
+[[extensions]]
+name = "redis"
+version = "6.4.0"
+sha256 = "0ba5bc84b27a1b5388bcbe7ec3d99cd799965bc132a109495f516f61b08bd25c"
+dll = "php_redis-6.4.0-8.5-nts-vs17-x86_64.dll"
+urls = [
+  "https://github.com/phpredis/phpredis/releases/download/6.4.0/php_redis-6.4.0-8.5-nts-vs17-x86_64.zip",
+]

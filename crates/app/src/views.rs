@@ -629,6 +629,11 @@ fn packages_page(app: &mut ZeezouApp, ui: &mut Ui, p: &Palette) {
                 if row.installed {
                     ui.label(theme::bold(t("Installed")).color(p.good));
                     dot(ui, p.good);
+                    if !row.missing.is_empty()
+                        && ui.add_enabled(idle, plain(&tf("Add {}", &[&row.missing.join(", ")]))).clicked()
+                    {
+                        install = Some(row.manifest.clone());
+                    }
                 } else {
                     if ui.add_enabled(idle, plain(&t("Install"))).clicked() {
                         install = Some(row.manifest.clone());

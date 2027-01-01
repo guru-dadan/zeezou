@@ -15,7 +15,7 @@ use crate::services;
 
 pub const PACKAGES: [&str; 8] = ["php", "mysql", "nginx", "mailpit", "phpmyadmin", "postgresql", "adminer", "redis"];
 
-/// A newer version than the one installed, inside the same series.
+/// A newer version than the one installed, inside the same series, or the same version with extensions to add.
 #[derive(Clone)]
 pub struct Pending {
     pub manifest: Manifest,
@@ -45,7 +45,10 @@ pub fn pending(layout: &Layout, names: &[String]) -> Result<Vec<Pending>> {
                 .iter()
                 .filter(|m| m.name == *name && update_scope(&m.name, &m.version) == scope)
                 .max_by_key(|m| version_key(&m.version));
-            if let Some(best) = best.filter(|m| version_key(&m.version) > version_key(&current)) {
+            let adds = |m: &Manifest| {
+                m.version == current && !m.missing_extensions(&layout.apps().join(name).join(&current)).is_empty()
+            };
+            if let Some(best) = best.filter(|m| version_key(&m.version) > version_key(&current) || adds(m)) {
                 found.push(Pending { manifest: best.clone(), scope, current });
             }
         }
@@ -62,7 +65,13 @@ pub fn update(layout: &Layout, names: &[String], check_only: bool) -> Result<()>
         }
     }
     for p in &pending {
-        println!("{} {}: {} -> {}", p.manifest.name, p.scope, p.current, p.manifest.version);
+        if p.manifest.version == p.current {
+            let dir = layout.apps().join(&p.manifest.name).join(&p.current);
+            let names: Vec<&str> = p.manifest.missing_extensions(&dir).iter().map(|e| e.name.as_str()).collect();
+            println!("{} {}: add the extension {}", p.manifest.name, p.current, names.join(", "));
+        } else {
+            println!("{} {}: {} -> {}", p.manifest.name, p.scope, p.current, p.manifest.version);
+        }
     }
     if pending.is_empty() {
         println!("Everything is up to date.");
