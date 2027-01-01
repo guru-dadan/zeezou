@@ -1,0 +1,9 @@
+# A static build from our own workflow, packages.yml, made from the source of nginx.org.
+name = "nginx"
+version = "1.30.9"
+os = "linux"
+arch = "x86_64"
+sha256 = "1b956d2627b4c524ad45ae8da1ed7059339b5abbe600ff4b47c99401179899a4"
+urls = [
+  "https://github.com/guru-dadan/zeezou/releases/download/nginx-1.30.9/nginx-1.30.9-linux-x86_64.tar.gz",
+]

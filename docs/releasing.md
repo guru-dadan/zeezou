@@ -42,12 +42,14 @@ The app reads `https://github.com/guru-dadan/zeezou/releases.atom` and takes the
 
 The workflow `.github/workflows/packages.yml` ("Build packages") builds the programs that ZeeZou downloads on Linux and macOS, because no trusted source offers them with a checksum. It runs by hand, like the release. It builds static PHP and php-fpm with static-php-cli (Linux and macOS), and a static Nginx from the source of nginx.org (Linux only). MySQL is not built, because Oracle has official downloads.
 
-- Fill in the version, tick the systems, and for Nginx give the SHA-256 of the source file `nginx-<version>.tar.gz`. The workflow stops when the file does not match.
+- The form starts with the versions in use. Change them when needed, tick the systems, and for Nginx give the SHA-256 of the source file `nginx-<version>.tar.gz`. The workflow stops when the file does not match.
 - Each version gets a release named `php-<version>` or `nginx-<version>`, with one `.sha256` file next to every archive. Running it again for the same version only adds a missing system and never replaces a file.
 - The job summary lists the `sha256` and `url` lines to copy into a manifest in `packages/`. Manifests are written by hand.
 - PHP is built from source, but the builder (`spc`) is the nightly build of static-php-cli, which cannot be pinned. Its checksum is written to the log.
 - The list of PHP extensions in the workflow is a first guess. Static PHP cannot load extensions later.
-- Nothing here has run on GitHub yet.
+- PHP 8.5.14 and Nginx 1.30.9 were built for Linux this way. macOS has not been built yet.
+- Name a manifest `<name>-<version>-<os>-<arch>.toml`, because the one for Windows has the short name.
+- Never delete or replace a file that a released ZeeZou points to. Installing that package would fail.
 
 ## Which Linux versions work
 

@@ -102,8 +102,8 @@ Sites:
 ## Phase 4: Linux
 
 - [x] Build on Windows, Linux, and macOS in GitHub Actions (`build.yml`): the build and the unit tests pass on all of them. No service has been started on Linux or macOS yet
-- [ ] Choose the source of PHP and Nginx binaries: decided to build them ourselves in GitHub Actions (`packages.yml`, static PHP with static-php-cli, static Nginx), so that each has a checksum of ours. The workflow is written, but it has not run yet, and the manifests are still to do. `zez install` already unpacks `.tar.gz` as well as ZIP (tested with archives made in the tests, not with a real package)
-- [ ] PHP-FPM in place of `php-cgi`: written, and checked only by the compiler and unit tests. It waits for a PHP package to run with
+- [ ] Choose the source of PHP and Nginx binaries: decided to build them ourselves in GitHub Actions (`packages.yml`, static PHP with static-php-cli, static Nginx), so that each has a checksum of ours. The workflow ran and published PHP 8.5.14 and Nginx 1.30.9 for Linux, and both have a manifest. `zez install` unpacked the two archives on Windows. Not yet: installing and running them on Linux, and macOS
+- [ ] PHP-FPM in place of `php-cgi`: written, and checked only by the compiler and unit tests. The package for Linux is there, and it has not run with ZeeZou yet
 - [ ] CLI and desktop app on at least two Linux distributions
 - [ ] List missing libraries on each distribution
 

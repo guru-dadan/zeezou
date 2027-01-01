@@ -1,0 +1,10 @@
+# A static build from our own workflow, packages.yml. It holds php and php-fpm.
+# The extensions, redis among them, are built in.
+name = "php"
+version = "8.5.14"
+os = "linux"
+arch = "x86_64"
+sha256 = "651d750edf54471efdeb0bade82df653e2bcb6def3f44865c5bd02d55e877d2c"
+urls = [
+  "https://github.com/guru-dadan/zeezou/releases/download/php-8.5.14/php-8.5.14-linux-x86_64.tar.gz",
+]

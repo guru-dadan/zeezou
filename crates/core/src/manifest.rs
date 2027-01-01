@@ -182,10 +182,19 @@ mod tests {
     #[test]
     fn every_manifest_in_the_repository_is_valid() {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages");
+        let mut seen = std::collections::HashSet::new();
         for entry in std::fs::read_dir(dir).unwrap() {
             let path = entry.unwrap().path();
             let m = Manifest::parse(&std::fs::read_to_string(&path).unwrap())
                 .unwrap_or_else(|e| panic!("{}: {e:#}", path.display()));
+            // A wrong system would hide the package, and two manifests for one package would hide each other.
+            assert!(["windows", "linux", "macos"].contains(&m.os.as_str()), "{}", path.display());
+            assert!(m.urls.iter().all(|u| u.starts_with("https://")), "{}", path.display());
+            assert!(
+                seen.insert((m.name.clone(), m.version.clone(), m.os.clone(), m.arch.clone())),
+                "{}",
+                path.display()
+            );
             if m.name == "php" && m.os == "windows" {
                 // An extension works only with the PHP series that it was built for.
                 let built_for = format!("-{}-nts-", series(&m.version));

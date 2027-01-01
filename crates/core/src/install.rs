@@ -87,8 +87,14 @@ fn add_extension(layout: &Layout, m: &Manifest, e: &Extension, target: &Path) ->
     Ok(())
 }
 
+/// The path in a `file:///` URL: `D:/a.zip` on Windows, and `/home/a.zip` elsewhere.
+fn file_url(url: &str) -> Option<&str> {
+    let path = url.strip_prefix("file://").filter(|path| path.starts_with('/'))?;
+    Some(if cfg!(windows) { &path[1..] } else { path })
+}
+
 fn open_url(url: &str) -> Result<Box<dyn Read>> {
-    if let Some(path) = url.strip_prefix("file:///") {
+    if let Some(path) = file_url(url) {
         return Ok(Box::new(File::open(path)?));
     }
     if !url.starts_with("https://") {
@@ -240,6 +246,14 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn a_file_url_keeps_the_first_slash_outside_windows() {
+        let expected = if cfg!(windows) { "srv/a.zip" } else { "/srv/a.zip" };
+        assert_eq!(file_url("file:///srv/a.zip"), Some(expected));
+        assert_eq!(file_url("file://server/a.zip"), None);
+        assert_eq!(file_url("https://example.com/a.zip"), None);
     }
 
     #[test]
