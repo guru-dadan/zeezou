@@ -442,3 +442,7 @@ FodyWeavers.xsd
 # Made by the release workflow.
 /stage/
 /dist/
+
+# Notes for AI assistants. They stay on this computer.
+/AGENTS.md
+/CLAUDE.md

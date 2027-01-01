@@ -162,12 +162,6 @@ The files are not signed yet, because a code-signing certificate costs money and
 - **Linux.** Unpack the `.tar.gz` and start `zeezou`. If it does not start, make it runnable with `chmod +x zeezou zez`.
 - **macOS.** The system may say that it cannot check the app. Open **System Settings**, then **Privacy & Security**, and choose **Open Anyway** next to the message about ZeeZou. This has not been tried on a Mac yet.
 
-## Can I use it in production?
-
-ZeeZou is designed and documented for local development. Its defaults favor convenience: services listen only on your own computer, and error messages are shown in full.
-
-A hardened server mode is being considered for after version 1.0. Until it exists, use a regular Linux server or containers for public sites.
-
 ## Contributing
 
 The project is at an early stage, so ideas and testing on different systems are especially useful. Open an issue to report a problem or suggest a package.
