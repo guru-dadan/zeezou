@@ -105,7 +105,8 @@ Sites:
 - [ ] Choose the source of PHP and Nginx binaries: decided to build them ourselves in GitHub Actions (`packages.yml`, static PHP with static-php-cli, static Nginx), so that each has a checksum of ours. The workflow ran and published PHP 8.5.14 and Nginx 1.30.9 for Linux, and both have a manifest. `zez install` unpacked the two archives on Windows. Not yet: installing and running them on Linux, and macOS
 - [ ] PHP-FPM in place of `php-cgi`: written, and checked only by the compiler and unit tests. The package for Linux is there, and it has not run with ZeeZou yet
 - [ ] CLI and desktop app on at least two Linux distributions
-- [ ] List missing libraries on each distribution
+- [ ] MySQL 9.7.4.1 and Mailpit 1.35.1 for Linux: both have a manifest, and `zez install` unpacked the official archives (`.tar.xz` and `.tar.gz`) on Windows. Not yet: MySQL 8.4, and installing and running them on Linux
+- [ ] List missing libraries on each distribution (MySQL needs `libaio.so.1` and `libnuma.so.1`)
 
 **Done when:** everything in Phase 3 works on two Linux distributions without system packages for PHP, Nginx, or MySQL.
 

@@ -16,6 +16,6 @@ pub mod sys;
 #[cfg(windows)]
 #[path = "sys_windows.rs"]
 pub mod sys;
-mod targz;
+mod tar;
 pub mod terminal;
 pub mod update;

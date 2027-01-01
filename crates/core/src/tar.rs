@@ -1,8 +1,10 @@
-//! A small reader for `.tar.gz` files, for the programs that ZeeZou downloads on Linux and macOS.
+//! A small reader for tar files, for the programs that ZeeZou downloads on Linux and macOS.
+//! The caller takes care of the compression (`.tar.gz` or `.tar.xz`).
 //!
-//! It reads regular files and folders, and it refuses anything else (links, devices), because the
-//! packages have none and a link in an archive is a way to write outside the folder. Paths that are
-//! absolute or that climb out with `..` are refused too.
+//! It reads regular files, folders, and links to a file in the same folder, such as
+//! `libssl.so -> libssl.so.3`. It refuses anything else (other links, devices), because a link in an
+//! archive is a way to write outside the folder. Paths that are absolute or that climb out with `..`
+//! are refused too.
 
 use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
@@ -18,6 +20,8 @@ pub struct Entry {
     pub is_dir: bool,
     /// The permission bits, such as 0o755.
     pub mode: u32,
+    /// For a link: the file that it stands for, in the same folder as the link.
+    pub link: Option<PathBuf>,
 }
 
 /// The text in a field of a header, up to the first zero byte.
@@ -106,10 +110,18 @@ fn safe_path(name: &str) -> Result<Option<PathBuf>> {
     Ok((!out.as_os_str().is_empty()).then_some(out))
 }
 
+/// The file that the link at `path` stands for. Only a plain name is accepted, so it cannot lead out of the folder.
+fn link_target(path: &Path, target: &str) -> Result<PathBuf> {
+    let mut parts = Path::new(target).components();
+    match (parts.next(), parts.next()) {
+        (Some(Component::Normal(name)), None) if !target.contains(['/', '\\']) => Ok(path.with_file_name(name)),
+        _ => bail!("the archive holds a link that leaves its folder: {} -> {target}", path.display()),
+    }
+}
+
 /// Goes through the archive. `each` gets every file and folder, and the contents of a file as a reader.
 /// What `each` does not read is skipped.
-pub fn walk<R: Read>(file: R, mut each: impl FnMut(&Entry, &mut dyn Read) -> Result<()>) -> Result<()> {
-    let mut input = flate2::read::GzDecoder::new(file);
+pub fn walk<R: Read>(mut input: R, mut each: impl FnMut(&Entry, &mut dyn Read) -> Result<()>) -> Result<()> {
     let mut header = [0u8; 512];
     // A name that came in front of the next entry, from a pax or a GNU long-name header.
     let mut next_name: Option<String> = None;
@@ -121,7 +133,7 @@ pub fn walk<R: Read>(file: R, mut each: impl FnMut(&Entry, &mut dyn Read) -> Res
         let sum: u32 =
             header.iter().enumerate().map(|(i, &b)| if (148..156).contains(&i) { 32 } else { u32::from(b) }).sum();
         if u64::from(sum) != octal(&header[148..156])? {
-            bail!("the archive is damaged, or it is not a .tar.gz file");
+            bail!("the archive is damaged, or it is not a tar file");
         }
         let mut size = octal(&header[124..136])?;
         let kind = header[156];
@@ -166,6 +178,7 @@ pub fn walk<R: Read>(file: R, mut each: impl FnMut(&Entry, &mut dyn Read) -> Res
         let is_dir = match kind {
             b'5' => true,
             b'0' | 0 | b'7' => name.ends_with('/'),
+            b'2' => false,
             other => bail!(
                 "the archive holds {name}, a link or a special file (type {}), which is not supported",
                 other as char
@@ -176,7 +189,8 @@ pub fn walk<R: Read>(file: R, mut each: impl FnMut(&Entry, &mut dyn Read) -> Res
             skip(&mut input, total)?;
             continue;
         };
-        let entry = Entry { path, is_dir, mode: octal(&header[100..108])? as u32 & 0o7777 };
+        let link = if kind == b'2' { Some(link_target(&path, &text(&header[157..257]))?) } else { None };
+        let entry = Entry { path, is_dir, mode: octal(&header[100..108])? as u32 & 0o7777, link };
         let mut data = (&mut input).take(size);
         each(&entry, &mut data)?;
         // What the caller did not read, and the padding up to the next block.
@@ -189,12 +203,17 @@ pub fn walk<R: Read>(file: R, mut each: impl FnMut(&Entry, &mut dyn Read) -> Res
 /// Builds small archives for tests.
 #[cfg(test)]
 pub(crate) mod testing {
-    use std::io::Write;
-
     fn block(name: &str, kind: u8, data: &[u8], mode: u32) -> Vec<u8> {
         let mut h = [0u8; 512];
         h[..name.len()].copy_from_slice(name.as_bytes());
         h[100..107].copy_from_slice(format!("{mode:07o}").as_bytes());
+        // A link has its target in the header, and no contents.
+        let data = if kind == b'2' {
+            h[157..157 + data.len()].copy_from_slice(data);
+            &[]
+        } else {
+            data
+        };
         h[124..135].copy_from_slice(format!("{:011o}", data.len()).as_bytes());
         h[156] = kind;
         h[257..262].copy_from_slice(b"ustar");
@@ -208,16 +227,15 @@ pub(crate) mod testing {
         out
     }
 
-    /// A `.tar.gz` with these entries: (name, type, contents, mode). Type `b'0'` is a file and `b'5'` a folder.
+    /// A tar with these entries: (name, type, contents, mode). Type `b'0'` is a file, `b'5'` a folder, and
+    /// `b'2'` a link, with the file it stands for as the contents.
     pub(crate) fn archive(entries: &[(&str, u8, &[u8], u32)]) -> Vec<u8> {
         let mut tar = Vec::new();
         for (name, kind, data, mode) in entries {
             tar.extend(block(name, *kind, data, *mode));
         }
         tar.extend([0u8; 1024]);
-        let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
-        gz.write_all(&tar).unwrap();
-        gz.finish().unwrap()
+        tar
     }
 
     /// The same, but the name of the first file is carried by a pax header.
@@ -233,16 +251,12 @@ pub(crate) mod testing {
         let mut tar = block("PaxHeader", b'x', record.as_bytes(), 0o644);
         tar.extend(block("short", b'0', data, 0o644));
         tar.extend([0u8; 1024]);
-        let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
-        gz.write_all(&tar).unwrap();
-        gz.finish().unwrap()
+        tar
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::io::Read;
-
     use super::testing::{archive, archive_with_pax_name};
     use super::*;
 
@@ -304,10 +318,23 @@ mod tests {
     }
 
     #[test]
-    fn a_link_is_refused() {
-        let bytes = archive(&[("link", b'2', b"", 0o777)]);
-        let error = format!("{:#}", list(&bytes).unwrap_err());
-        assert!(error.contains("not supported"), "{error}");
+    fn a_link_is_read_only_when_it_stays_in_its_folder() {
+        let mut links = Vec::new();
+        walk(archive(&[("lib/a.so", b'2', b"a.so.3", 0o777)]).as_slice(), |entry, _| {
+            links.push((entry.path.clone(), entry.link.clone()));
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(links, [(Path::new("lib").join("a.so"), Some(Path::new("lib").join("a.so.3")))]);
+        for bad in ["", ".", "..", "../a", "/etc/passwd", "sub/a", "sub\\a", "a/"] {
+            let error = format!("{:#}", list(&archive(&[("lib/a", b'2', bad.as_bytes(), 0o777)])).unwrap_err());
+            assert!(error.contains("leaves its folder"), "{bad}: {error}");
+        }
+        // A hard link and a device are never accepted.
+        for kind in *b"13" {
+            let error = format!("{:#}", list(&archive(&[("a", kind, b"", 0o644)])).unwrap_err());
+            assert!(error.contains("not supported"), "{error}");
+        }
     }
 
     #[test]
@@ -319,17 +346,12 @@ mod tests {
 
     #[test]
     fn a_damaged_or_foreign_file_is_an_error_in_plain_words() {
-        let mut bytes = archive(&[("a", b'0', b"x", 0o644)]);
-        // Not a gzip file at all.
+        let mut tar = archive(&[("a", b'0', b"x", 0o644)]);
+        // Not a tar at all.
         assert!(list(b"this is not an archive").is_err());
-        // A gzip file whose tar header does not add up: change a byte in the name, then pack it again.
-        let mut tar = Vec::new();
-        flate2::read::GzDecoder::new(bytes.as_slice()).read_to_end(&mut tar).unwrap();
+        // A header that does not add up: change a byte in the name.
         tar[0] ^= 0x20;
-        let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
-        std::io::Write::write_all(&mut gz, &tar).unwrap();
-        bytes = gz.finish().unwrap();
-        let error = format!("{:#}", list(&bytes).unwrap_err());
+        let error = format!("{:#}", list(&tar).unwrap_err());
         assert!(error.contains("damaged"), "{error}");
     }
 }

@@ -1,7 +1,7 @@
 //! `zez install`: download, verify, and extract.
 
 use std::fs::{self, File};
-use std::io::{Read, Write};
+use std::io::{BufReader, Read, Write};
 use std::path::{Component, Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
@@ -136,14 +136,15 @@ fn download(what: &str, urls: &[String], sha256: &str, to: &Path) -> Result<()> 
     bail!("could not download {what}:\n  {}", problems.join("\n  "))
 }
 
-/// Extracts a ZIP or a .tar.gz, which is told apart by its first bytes.
+/// Extracts a ZIP, a .tar.gz, or a .tar.xz, which are told apart by their first bytes.
 fn extract(archive: &Path, to: &Path) -> Result<()> {
     let mut magic = [0u8; 2];
     File::open(archive)?.read_exact(&mut magic).context("the download is empty")?;
     match magic {
-        [0x1f, 0x8b] => extract_tar_gz(archive, to),
+        [0x1f, 0x8b] => extract_tar(|| Ok(flate2::read::GzDecoder::new(File::open(archive)?)), to),
+        [0xfd, b'7'] => extract_tar(|| Ok(lzma_rust2::XzReader::new(BufReader::new(File::open(archive)?), true)), to),
         [b'P', b'K'] => extract_zip(archive, to),
-        _ => bail!("the download is not a ZIP or a .tar.gz file"),
+        _ => bail!("the download is not a ZIP, a .tar.gz, or a .tar.xz file"),
     }
 }
 
@@ -160,24 +161,35 @@ fn set_mode(path: &Path, mode: Option<u32>) -> Result<()> {
     Ok(())
 }
 
-/// Extracts a .tar.gz. A single top folder is removed, as for a ZIP.
-fn extract_tar_gz(archive: &Path, to: &Path) -> Result<()> {
+/// Extracts a tar, which `open` reads from its start. A single top folder is removed, as for a ZIP.
+///
+/// A link becomes a copy of its file. That works on every disk, also on a USB drive that knows no
+/// links, and nothing can be written through a link later.
+fn extract_tar<R: Read>(open: impl Fn() -> Result<R>, to: &Path) -> Result<()> {
     let mut names = Vec::new();
-    crate::targz::walk(File::open(archive)?, |entry, _| {
+    crate::tar::walk(open()?, |entry, _| {
         names.push((entry.path.clone(), entry.is_dir));
         Ok(())
     })?;
     let top = common_top(&names);
     fs::create_dir_all(to)?;
-    crate::targz::walk(File::open(archive)?, |entry, data| {
-        let relative = match &top {
-            Some(top) => entry.path.strip_prefix(top)?,
-            None => entry.path.as_path(),
-        };
+    let inside = |path: &Path| -> Result<PathBuf> {
+        Ok(match &top {
+            Some(top) => path.strip_prefix(top)?.to_path_buf(),
+            None => path.to_path_buf(),
+        })
+    };
+    let mut links = Vec::new();
+    crate::tar::walk(open()?, |entry, data| {
+        let relative = inside(&entry.path)?;
         if relative.as_os_str().is_empty() {
             return Ok(());
         }
         let out = to.join(relative);
+        if let Some(link) = &entry.link {
+            links.push((out, to.join(inside(link)?)));
+            return Ok(());
+        }
         if entry.is_dir {
             fs::create_dir_all(&out)?;
         } else {
@@ -187,7 +199,29 @@ fn extract_tar_gz(archive: &Path, to: &Path) -> Result<()> {
             std::io::copy(data, &mut File::create(&out)?)?;
         }
         set_mode(&out, Some(entry.mode))
-    })
+    })?;
+    copy_links(links)
+}
+
+/// Makes each link, given as (link, file), a copy of its file. A link can stand for another link,
+/// so this goes around until nothing is left.
+fn copy_links(mut links: Vec<(PathBuf, PathBuf)>) -> Result<()> {
+    while !links.is_empty() {
+        let (ready, waiting): (Vec<_>, Vec<_>) = links.into_iter().partition(|(_, file)| file.is_file());
+        if ready.is_empty() {
+            let (link, file) = &waiting[0];
+            bail!("the archive holds a link to a file that is not there: {} -> {}", link.display(), file.display());
+        }
+        for (link, file) in ready {
+            if let Some(parent) = link.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            // This copies the permissions too.
+            fs::copy(&file, &link)?;
+        }
+        links = waiting;
+    }
+    Ok(())
 }
 
 /// Extracts a ZIP. A single top folder, as in the Nginx and MySQL archives, is removed.
@@ -256,18 +290,53 @@ mod tests {
         assert_eq!(file_url("https://example.com/a.zip"), None);
     }
 
+    fn gz(tar: &[u8]) -> Vec<u8> {
+        let mut out = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        out.write_all(tar).unwrap();
+        out.finish().unwrap()
+    }
+
+    #[test]
+    fn a_tar_xz_is_unpacked_and_its_links_become_copies() {
+        let dir = scratch("tarxz");
+        let archive = dir.join("a.archive");
+        let pack = |entries: &[(&str, u8, &[u8], u32)]| {
+            let mut out = lzma_rust2::XzWriter::new(Vec::new(), lzma_rust2::XzOptions::with_preset(1)).unwrap();
+            out.write_all(&crate::tar::testing::archive(entries)).unwrap();
+            fs::write(&archive, out.finish().unwrap()).unwrap();
+        };
+        // The links come before their files, and one link stands for another.
+        pack(&[
+            ("mysql-1/lib/a.so", b'2', b"a.so.3", 0o777),
+            ("mysql-1/lib/a.so.3", b'2', b"a.so.3.1", 0o777),
+            ("mysql-1/lib/a.so.3.1", b'0', b"library", 0o755),
+        ]);
+        let to = dir.join("out");
+        extract(&archive, &to).unwrap();
+        for name in ["a.so", "a.so.3", "a.so.3.1"] {
+            let path = to.join("lib").join(name);
+            assert_eq!(fs::read(&path).unwrap(), b"library", "{name}");
+            assert!(fs::symlink_metadata(&path).unwrap().is_file(), "{name}");
+        }
+        // Links that go around in a circle end with an error, and not with a hang.
+        pack(&[("x/a", b'2', b"b", 0o777), ("x/b", b'2', b"a", 0o777)]);
+        let error = format!("{:#}", extract(&archive, &dir.join("circle")).unwrap_err());
+        assert!(error.contains("not there"), "{error}");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[test]
     fn a_tar_gz_is_unpacked_without_its_top_folder() {
         let dir = scratch("targz");
         let archive = dir.join("a.archive");
         fs::write(
             &archive,
-            crate::targz::testing::archive(&[
+            gz(&crate::tar::testing::archive(&[
                 ("nginx-1.0/", b'5', b"", 0o755),
                 ("nginx-1.0/nginx", b'0', b"program", 0o755),
                 ("nginx-1.0/conf/", b'5', b"", 0o755),
                 ("nginx-1.0/conf/mime.types", b'0', b"types", 0o644),
-            ]),
+            ])),
         )
         .unwrap();
         let to = dir.join("out");
@@ -288,7 +357,7 @@ mod tests {
         let archive = dir.join("a.archive");
         fs::write(&archive, b"<html>an error page</html>").unwrap();
         let error = format!("{:#}", extract(&archive, &dir.join("out")).unwrap_err());
-        assert!(error.contains("not a ZIP or a .tar.gz"), "{error}");
+        assert!(error.contains("not a ZIP, a .tar.gz"), "{error}");
         fs::remove_dir_all(&dir).unwrap();
     }
 

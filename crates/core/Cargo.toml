@@ -12,7 +12,12 @@ sha2.workspace = true
 toml.workspace = true
 ureq.workspace = true
 flate2.workspace = true
+lzma-rust2.workspace = true
 zip.workspace = true
+
+# The tests pack a small .tar.xz to read it back.
+[dev-dependencies]
+lzma-rust2 = { workspace = true, features = ["encoder"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys.workspace = true
